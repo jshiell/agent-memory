@@ -106,6 +106,17 @@ def test_file_truncated_below_stored_offset_is_reingested(projects, db):
     assert [r[0] for r in db.execute("select text from events")] == ["z"]
 
 
+def test_rows_survive_deletion_of_the_source_file(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "u1", "remember_me"))
+    ingest(projects, db)
+
+    path.unlink()
+    ingest(projects, db)
+
+    assert db.execute("select count(*) from events_fts where events_fts match 'remember_me'").fetchone()[0] == 1
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
