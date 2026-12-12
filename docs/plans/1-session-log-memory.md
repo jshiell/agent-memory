@@ -90,4 +90,10 @@ None (empty repo; no existing tests).
 - Cycle 2 (7c02fa2): the thinking-blocks test passed on arrival because cycle 1's text extraction already ignored non-text blocks; it is a guard, the tool_use test was the red one.
 - Cycle 5 (15c062b): the byte prefilter matches the bare words `"user"`/`"assistant"` rather than `"type":"user"`, so it does not depend on JSON spacing; the parser still decides by the real `type`.
 - Cycle 8 (9b09096): rewrite detection uses inode, stored offset and a hash of the first `min(4096, offset)` bytes. The `size` and `mtime_ns` columns planned in Decisions were dropped from the schema as unused.
+- Cycle 10 (6a04ab8): `open_db` setup is serialised with an `fcntl.flock` on `index.db.lock`, because the concurrent-creation test hit "database is locked" when switching to WAL.
+- Cycle 11 (a11b6de): `Event` gained `tool_calls` and `result_ids` fields and the schema gained an `own_tool_calls` table, to persist which tool-use ids belong to this server.
+- Cycle 12 (b3682a4): the ingest time budget is checked between files that had new content (per-file granularity, not mid-file).
+- Cycle 13 (07f78b6): the `last-prompt` title fallback is dropped. Title is the latest `ai-title`, else the first non-meta, non-tool-result user prompt. Added `files.title` and `events.is_tool_result` columns.
+- Cycle 16 (c693f31): the read-only authorizer also permits `PRAGMA data_version`, which FTS5 runs internally; every other pragma stays denied. `tests/conftest.py` gained a `db_path` fixture.
+- Cycle 17 (c836264): tool `ValueError`s are converted to the SDK's `ToolError` so they come back as readable error results.
 
