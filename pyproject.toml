@@ -1,0 +1,23 @@
+[project]
+name = "agent-memory"
+version = "0.1.0"
+description = "Add your description here"
+authors = [
+    { name = "Jamie Shiell", email = "jamie@infernus.org" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "mcp>=2.3,<3",
+]
+
+[project.scripts]
+agent-memory = "agent_memory.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
