@@ -2,9 +2,64 @@
 
 import re
 import sqlite3
+import time
+from pathlib import Path
 
 TITLE_PROMPT_CHARS = 120
 SNIPPET_TOKENS = 24
+READ_ONLY_ACTIONS = (
+    sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE,
+)
+PROGRESS_STEP = 1000  # SQLite VM instructions between time-budget checks
+
+
+def sessions_query(db_path, sql: str, max_rows: int = 200, max_cell_chars: int = 2000,
+                   budget_seconds: float = 5.0) -> dict:
+    """Run one read-only SQL statement on its own connection, bounded in time, rows and cell size."""
+    conn = _open_read_only(db_path)
+    try:
+        deadline = time.monotonic() + budget_seconds
+        conn.set_progress_handler(lambda: time.monotonic() > deadline, PROGRESS_STEP)
+        cursor = conn.execute(sql)
+        columns = [column[0] for column in cursor.description or []]
+        fetched = cursor.fetchmany(max_rows + 1)
+    except sqlite3.ProgrammingError as error:
+        raise ValueError("Give one statement at a time.") from error
+    except sqlite3.DatabaseError as error:
+        raise ValueError(_query_error(error)) from error
+    finally:
+        conn.close()
+    return {
+        "columns": columns,
+        "rows": [[_cap_cell(cell, max_cell_chars) for cell in record] for record in fetched[:max_rows]],
+        "truncated": len(fetched) > max_rows,
+    }
+
+
+def _open_read_only(db_path) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+    conn.execute("pragma query_only=on")
+    conn.set_authorizer(_authorize_read_only)
+    return conn
+
+
+def _authorize_read_only(action, arg1, *_) -> int:
+    # FTS5 runs `pragma data_version` itself; every other pragma stays denied.
+    allowed = action in READ_ONLY_ACTIONS or (action == sqlite3.SQLITE_PRAGMA and arg1 == "data_version")
+    return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
+
+
+def _query_error(error: sqlite3.DatabaseError) -> str:
+    message = str(error)
+    if "interrupted" in message:
+        return "Query exceeded its time budget and was stopped."
+    if "not authorized" in message or "readonly" in message:
+        return "Only read-only SELECT statements are allowed."
+    return f"SQL error: {message}"
+
+
+def _cap_cell(cell, max_chars: int):
+    return cell[:max_chars] if isinstance(cell, str) else cell
 
 
 def sessions_search(conn, query: str, project: str | None = None, limit: int = 20,

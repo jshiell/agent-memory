@@ -14,5 +14,10 @@ def projects(tmp_path):
 
 
 @pytest.fixture
-def db(tmp_path):
-    return open_db(tmp_path / "index.db")
+def db_path(tmp_path):
+    return tmp_path / "index.db"
+
+
+@pytest.fixture
+def db(db_path):
+    return open_db(db_path)
