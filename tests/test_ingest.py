@@ -1,4 +1,5 @@
 import json
+import threading
 
 import pytest
 
@@ -115,6 +116,36 @@ def test_rows_survive_deletion_of_the_source_file(projects, db):
     ingest(projects, db)
 
     assert db.execute("select count(*) from events_fts where events_fts match 'remember_me'").fetchone()[0] == 1
+
+
+def test_concurrent_ingest_from_separate_connections_has_no_duplicates_or_lock_errors(projects, tmp_path):
+    for n in range(5):
+        write_lines(
+            projects / "-work-a" / f"s{n}.jsonl",
+            *[row("user", f"u{n}-{i}", f"text {n} {i}") for i in range(50)],
+        )
+    db_path = tmp_path / "shared" / "index.db"
+    errors = []
+    barrier = threading.Barrier(4)
+
+    def worker():
+        try:
+            conn = open_db(db_path)
+            barrier.wait(timeout=10)
+            ingest(projects, conn)
+            conn.close()
+        except Exception as error:  # noqa: BLE001 - collected for the assertion
+            errors.append(error)
+            barrier.abort()
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert open_db(db_path).execute("select count(*) from events").fetchone()[0] == 250
 
 
 def test_records_project_and_session_from_the_path(projects, db):

@@ -1,5 +1,7 @@
+import fcntl
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from agent_memory.parse import Event
@@ -54,17 +56,28 @@ def open_db(path) -> sqlite3.Connection:
     previous_umask = os.umask(0o077)
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        is_new = not path.exists()
-        conn = sqlite3.connect(path, timeout=30)
+        with _setup_lock(path):
+            conn = sqlite3.connect(path, timeout=30)
+            conn.execute("pragma journal_mode=wal")
+            conn.execute("pragma busy_timeout=30000")
+            if conn.execute("pragma user_version").fetchone()[0] == 0:
+                conn.executescript(SCHEMA)
+                conn.execute(f"pragma user_version={SCHEMA_VERSION}")
+                conn.commit()
     finally:
         os.umask(previous_umask)
-    conn.execute("pragma journal_mode=wal")
-    conn.execute("pragma busy_timeout=30000")
-    if is_new or conn.execute("pragma user_version").fetchone()[0] == 0:
-        conn.executescript(SCHEMA)
-        conn.execute(f"pragma user_version={SCHEMA_VERSION}")
-        conn.commit()
     return conn
+
+
+@contextmanager
+def _setup_lock(path: Path):
+    """Serialise first-time setup across threads and processes."""
+    with open(path.with_name(path.name + ".lock"), "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def add_file(conn, path, project, session_id, is_sidechain=False) -> int:
