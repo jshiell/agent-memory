@@ -26,6 +26,10 @@ def tool_result_row(uuid, tool_id, text):
     return json.dumps({"type": "user", "uuid": uuid, "message": {"role": "user", "content": [block]}})
 
 
+def ai_title_row(title):
+    return json.dumps({"type": "ai-title", "aiTitle": title, "sessionId": "x"})
+
+
 def write_lines(path, *lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(line + "\n" for line in lines))

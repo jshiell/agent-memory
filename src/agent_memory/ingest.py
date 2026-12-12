@@ -5,10 +5,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_memory.parse import parse_event
-from agent_memory.store import add_file, insert_event
+from agent_memory.parse import parse_event, parse_title
+from agent_memory.store import add_file, insert_event, set_title
 
-CONVERSATION_MARKERS = (b'"user"', b'"assistant"')
+INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"')
 HEAD_BYTES = 4096
 OWN_TOOL_PREFIX = "mcp__agent-memory__"
 
@@ -82,15 +82,17 @@ def _was_rewritten(path, offset: int, inode: int, head_hash: str) -> bool:
 
 
 def _ingest_line(conn, file_id, offset, raw: bytes) -> None:
-    if not any(marker in raw for marker in CONVERSATION_MARKERS):
+    if not any(marker in raw for marker in INTERESTING_MARKERS):
         return
     try:
-        event = parse_event(json.loads(raw))
+        data = json.loads(raw)
+        title = parse_title(data)
+        event = parse_event(data)
     except (ValueError, KeyError):
         return
-    if event is None:
-        return
-    if _is_own_tool_traffic(conn, event):
+    if title is not None:
+        set_title(conn, file_id, title)
+    if event is None or _is_own_tool_traffic(conn, event):
         return
     insert_event(conn, file_id, offset, event)
 

@@ -52,6 +52,12 @@ def parse_event(row: dict) -> Event | None:
     )
 
 
+def parse_title(row: dict) -> str | None:
+    if row.get("type") == "ai-title":
+        return row.get("aiTitle") or None
+    return None
+
+
 def _blocks(content) -> list[dict]:
     return content if isinstance(content, list) else []
 

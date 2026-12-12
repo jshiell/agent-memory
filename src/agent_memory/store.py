@@ -17,7 +17,8 @@ create table files(
     is_sidechain integer not null default 0,
     offset integer not null default 0,
     inode integer not null default 0,
-    head_hash text not null default ''
+    head_hash text not null default '',
+    title text
 );
 create table events(
     id integer primary key,
@@ -33,6 +34,7 @@ create table events(
     is_sidechain integer not null,
     is_meta integer not null,
     tool_name text,
+    is_tool_result integer not null default 0,
     text text not null,
     unique(file_id, uuid)
 );
@@ -92,11 +94,15 @@ def add_file(conn, path, project, session_id, is_sidechain=False) -> int:
 def insert_event(conn, file_id, offset, event: Event) -> None:
     conn.execute(
         "insert into events(file_id, offset, uuid, parent_uuid, message_id, role, timestamp,"
-        " cwd, git_branch, is_sidechain, is_meta, tool_name, text)"
-        " values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " cwd, git_branch, is_sidechain, is_meta, tool_name, is_tool_result, text)"
+        " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             file_id, offset, event.uuid, event.parent_uuid, event.message_id, event.role,
             event.timestamp, event.cwd, event.git_branch, int(event.is_sidechain),
-            int(event.is_meta), event.tool_name, event.text,
+            int(event.is_meta), event.tool_name, int(bool(event.result_ids)), event.text,
         ),
     )
+
+
+def set_title(conn, file_id, title: str) -> None:
+    conn.execute("update files set title = ? where id = ?", (title, file_id))
