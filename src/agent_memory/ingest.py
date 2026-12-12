@@ -29,6 +29,8 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> None:
     with open(path, "rb") as handle:
         handle.seek(offset)
         for raw in handle:
+            if not raw.endswith(b"\n"):
+                break
             _ingest_line(conn, file_id, offset, raw)
             offset += len(raw)
     conn.execute("update files set offset = ? where id = ?", (offset, file_id))

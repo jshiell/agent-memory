@@ -64,6 +64,23 @@ def test_appended_lines_are_ingested_without_duplicates(projects, db):
     assert texts == ["first", "second"]
 
 
+def test_partial_trailing_line_is_deferred_until_complete(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    complete = row("user", "u1", "first") + "\n"
+    second = row("assistant", "u2", "second")
+    path.parent.mkdir(parents=True)
+    path.write_text(complete + second[:20])
+
+    ingest(projects, db)
+    assert db.execute("select count(*) from events").fetchone()[0] == 1
+
+    path.write_text(complete + second + "\n")
+    ingest(projects, db)
+
+    texts = [r[0] for r in db.execute("select text from events order by offset")]
+    assert texts == ["first", "second"]
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
