@@ -24,6 +24,14 @@ Go/no-go: stop and re-plan if any fails. Record results in Decisions.
 - Confirm `claude mcp add --scope user` syntax and the tool timeout.
 - Confirm WAL/`-shm` files inherit the DB file mode.
 
+## Step 0 results (spike run 2026-12-12, go)
+
+- `mcp` 2.3.0 installs with `uv add mcp`. In 2.x `FastMCP` is gone: use `from mcp.server.mcpserver import MCPServer`, `@srv.tool()`, `srv.run()` (stdio default). Pin `mcp>=2.3,<3`.
+- Sync tools run on an AnyIO worker thread (not main), so a connection per call is required (confirmed). `from mcp import Client; async with Client(srv)` is the in-process test client; `list_tools` and `call_tool` work.
+- Full ingest of the real tree (402 files, 111,613 lines, 47,144 user/assistant rows) with a `"type":"user"|"assistant"` byte prefilter: 5.6 s total, 1.6 s parsing; DB 90 MB plus 10 MB WAL. A 20,000-char per-block cap saves only 6%, so no cap. The time budget and ingest CLI stay (cheap insurance; first-call cost is small).
+- WAL and `-shm` files inherit mode 0600 under umask 077.
+- `claude mcp add --scope <local|user|project>` exists and defaults to local (Claude Code 2.1.341); stdio form is `claude mcp add <name> -- <command> [args]`. The MCP tool timeout is not verified; 5.6 s is well inside any plausible value.
+
 ## Decisions
 
 - Interface: stdio MCP server exposing the four article tools. User's answer.
@@ -37,7 +45,7 @@ Go/no-go: stop and re-plan if any fails. Record results in Decisions.
 - Files indexed: every `*.jsonl` under the projects root, including nested `subagents/`. Session id comes from the file name (subagent files: stored with `is_sidechain` and their parent session id from the path).
 - Unique key: `(file_id, uuid)`; no cross-file dedup (none observed). Order by `(file_id, byte offset)`, never timestamp. Store `message_id`, `parent_uuid`, `git_branch`, `cwd`, `project`, `tool_name`, `is_meta`, `is_sidechain`.
 - Indexed text: text blocks, tool_use (name plus input JSON), tool_result `text` blocks only (no `tool_reference`, image or base64), ignoring `toolUseResult`. Classify by top-level `type`, never `message.role`. Meta rows are stored but excluded from search by default.
-- FTS table: external-content (`content='events'`) to avoid doubling size. Optional per-block cap on indexed text if Step 0 shows the DB is too big (truncating the index is not encoding; `sessions_read` still returns the full source line).
+- FTS table: external-content (`content='events'`) to avoid doubling size. No per-block cap (Step 0: 6% saving only).
 - Self-exclusion: this server's own `mcp__<server>__*` tool_use and matching tool_result (by `tool_use_id`) are not indexed, so searching does not copy results back into the index.
 - Concurrency: every Claude session runs its own server over the same DB. WAL, `busy_timeout`, ingest of each file in one `BEGIN IMMEDIATE` transaction with the offset saved in the same transaction. A new SQLite connection per tool call.
 - Ingest latency: one transaction per file; a per-call time budget (results note that the index is partial; the next call resumes); an `agent-memory ingest` CLI to pre-build the index.
