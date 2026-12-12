@@ -1,38 +1,9 @@
 import json
 import threading
 
-import pytest
-
 from agent_memory.ingest import ingest
 from agent_memory.store import open_db
-
-TS = "2026-12-12T18:37:27.886Z"
-
-
-def row(row_type, uuid, text="", **extra):
-    data = {
-        "type": row_type,
-        "uuid": uuid,
-        "timestamp": TS,
-        "message": {"role": row_type, "content": text},
-    }
-    data.update(extra)
-    return json.dumps(data)
-
-
-def write_lines(path, *lines):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(line + "\n" for line in lines))
-
-
-@pytest.fixture
-def projects(tmp_path):
-    return tmp_path / "projects"
-
-
-@pytest.fixture
-def db(tmp_path):
-    return open_db(tmp_path / "index.db")
+from transcripts import row, tool_result_row, tool_use_row, write_lines
 
 
 def test_ingests_conversation_rows_in_file_order_with_ties_on_timestamp(projects, db):
@@ -146,16 +117,6 @@ def test_concurrent_ingest_from_separate_connections_has_no_duplicates_or_lock_e
 
     assert errors == []
     assert open_db(db_path).execute("select count(*) from events").fetchone()[0] == 250
-
-
-def tool_use_row(uuid, tool_id, name):
-    block = {"type": "tool_use", "id": tool_id, "name": name, "input": {"query": "q"}}
-    return json.dumps({"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [block]}})
-
-
-def tool_result_row(uuid, tool_id, text):
-    block = {"type": "tool_result", "tool_use_id": tool_id, "content": text}
-    return json.dumps({"type": "user", "uuid": uuid, "message": {"role": "user", "content": [block]}})
 
 
 def hits(db, word):
