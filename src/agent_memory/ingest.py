@@ -25,8 +25,9 @@ def classify(path: Path, root: Path) -> tuple[str, str, bool]:
 def _ingest_file(conn, path, project, session_id, is_sidechain) -> None:
     conn.execute("begin immediate")
     file_id = add_file(conn, path, project, session_id, is_sidechain)
-    offset = 0
+    offset = conn.execute("select offset from files where id = ?", (file_id,)).fetchone()[0]
     with open(path, "rb") as handle:
+        handle.seek(offset)
         for raw in handle:
             _ingest_line(conn, file_id, offset, raw)
             offset += len(raw)

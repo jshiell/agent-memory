@@ -50,6 +50,20 @@ def test_ingests_conversation_rows_in_file_order_with_ties_on_timestamp(projects
     assert texts == ["first", "second", "third"]
 
 
+def test_appended_lines_are_ingested_without_duplicates(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "u1", "first"))
+    ingest(projects, db)
+
+    with open(path, "a") as handle:
+        handle.write(row("assistant", "u2", "second") + "\n")
+    ingest(projects, db)
+    ingest(projects, db)
+
+    texts = [r[0] for r in db.execute("select text from events order by offset")]
+    assert texts == ["first", "second"]
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
