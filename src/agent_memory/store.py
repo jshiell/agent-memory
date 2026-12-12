@@ -14,8 +14,6 @@ create table files(
     session_id text not null,
     is_sidechain integer not null default 0,
     offset integer not null default 0,
-    size integer not null default 0,
-    mtime_ns integer not null default 0,
     inode integer not null default 0,
     head_hash text not null default ''
 );

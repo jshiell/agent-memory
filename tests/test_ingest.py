@@ -81,6 +81,31 @@ def test_partial_trailing_line_is_deferred_until_complete(projects, db):
     assert texts == ["first", "second"]
 
 
+def test_file_rewritten_with_different_content_is_reingested_from_scratch(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "u1", "old_alpha"), row("user", "u2", "old_beta"))
+    ingest(projects, db)
+
+    write_lines(path, row("user", "u1", "new_alpha"), row("user", "u2", "new_beta"))
+    ingest(projects, db)
+
+    texts = [r[0] for r in db.execute("select text from events order by offset")]
+    assert texts == ["new_alpha", "new_beta"]
+    assert db.execute("select count(*) from events_fts where events_fts match 'old_alpha'").fetchone()[0] == 0
+    assert db.execute("select count(*) from events_fts where events_fts match 'new_alpha'").fetchone()[0] == 1
+
+
+def test_file_truncated_below_stored_offset_is_reingested(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "u1", "one"), row("user", "u2", "two"))
+    ingest(projects, db)
+
+    write_lines(path, row("user", "u9", "z"))
+    ingest(projects, db)
+
+    assert [r[0] for r in db.execute("select text from events")] == ["z"]
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
