@@ -36,6 +36,7 @@ create table events(
     text text not null,
     unique(file_id, uuid)
 );
+create table own_tool_calls(tool_use_id text primary key);
 create index events_file_offset on events(file_id, offset);
 create index events_uuid on events(uuid);
 create virtual table events_fts using fts5(

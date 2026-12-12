@@ -17,6 +17,8 @@ class Event:
     is_meta: bool
     tool_name: str | None
     text: str
+    tool_calls: tuple[tuple[str, str], ...] = ()  # (tool_use id, tool name)
+    result_ids: tuple[str, ...] = ()  # tool_use ids this row answers
 
 
 def parse_event(row: dict) -> Event | None:
@@ -37,6 +39,16 @@ def parse_event(row: dict) -> Event | None:
         is_meta=bool(row.get("isMeta")),
         tool_name=_tool_name_of(content),
         text=_text_of(content),
+        tool_calls=tuple(
+            (block.get("id", ""), block.get("name", ""))
+            for block in _blocks(content)
+            if block.get("type") == "tool_use"
+        ),
+        result_ids=tuple(
+            block.get("tool_use_id", "")
+            for block in _blocks(content)
+            if block.get("type") == "tool_result"
+        ),
     )
 
 

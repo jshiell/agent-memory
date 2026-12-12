@@ -8,6 +8,7 @@ from agent_memory.store import add_file, insert_event
 
 CONVERSATION_MARKERS = (b'"user"', b'"assistant"')
 HEAD_BYTES = 4096
+OWN_TOOL_PREFIX = "mcp__agent-memory__"
 
 
 def ingest(root, conn) -> None:
@@ -69,5 +70,20 @@ def _ingest_line(conn, file_id, offset, raw: bytes) -> None:
         event = parse_event(json.loads(raw))
     except (ValueError, KeyError):
         return
-    if event is not None:
-        insert_event(conn, file_id, offset, event)
+    if event is None:
+        return
+    if _is_own_tool_traffic(conn, event):
+        return
+    insert_event(conn, file_id, offset, event)
+
+
+def _is_own_tool_traffic(conn, event) -> bool:
+    """Skip this server's tool calls and their results, so searching never re-indexes its own hits."""
+    own_ids = [tool_id for tool_id, name in event.tool_calls if name.startswith(OWN_TOOL_PREFIX)]
+    for tool_id in own_ids:
+        conn.execute("insert or ignore into own_tool_calls(tool_use_id) values (?)", (tool_id,))
+    return bool(own_ids) or any(_answers_own_call(conn, tool_id) for tool_id in event.result_ids)
+
+
+def _answers_own_call(conn, tool_id) -> bool:
+    return conn.execute("select 1 from own_tool_calls where tool_use_id = ?", (tool_id,)).fetchone() is not None

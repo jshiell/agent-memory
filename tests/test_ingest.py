@@ -148,6 +148,39 @@ def test_concurrent_ingest_from_separate_connections_has_no_duplicates_or_lock_e
     assert open_db(db_path).execute("select count(*) from events").fetchone()[0] == 250
 
 
+def tool_use_row(uuid, tool_id, name):
+    block = {"type": "tool_use", "id": tool_id, "name": name, "input": {"query": "q"}}
+    return json.dumps({"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [block]}})
+
+
+def tool_result_row(uuid, tool_id, text):
+    block = {"type": "tool_result", "tool_use_id": tool_id, "content": text}
+    return json.dumps({"type": "user", "uuid": uuid, "message": {"role": "user", "content": [block]}})
+
+
+def hits(db, word):
+    return db.execute("select count(*) from events_fts where events_fts match ?", (word,)).fetchone()[0]
+
+
+def test_own_tool_calls_and_results_are_not_indexed_even_across_ingest_runs(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(
+        path,
+        tool_use_row("a1", "t1", "mcp__agent-memory__sessions_search"),
+        tool_use_row("a2", "t2", "Bash"),
+    )
+    ingest(projects, db)
+
+    with open(path, "a") as handle:
+        handle.write(tool_result_row("r1", "t1", "echoed_search_hit") + "\n")
+        handle.write(tool_result_row("r2", "t2", "visible_output") + "\n")
+    ingest(projects, db)
+
+    assert hits(db, "echoed_search_hit") == 0
+    assert hits(db, "visible_output") == 1
+    assert db.execute("select count(*) from events where tool_name like 'mcp__agent-memory__%'").fetchone()[0] == 0
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
