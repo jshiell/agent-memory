@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from agent_memory.parse import parse_event
@@ -11,11 +13,24 @@ HEAD_BYTES = 4096
 OWN_TOOL_PREFIX = "mcp__agent-memory__"
 
 
-def ingest(root, conn) -> None:
+@dataclass(frozen=True)
+class IngestResult:
+    partial: bool  # True when the time budget ran out with files still to ingest
+
+
+def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
+    """Ingest new transcript bytes. The budget is checked between files that had new content,
+    so every call makes progress and repeated calls converge."""
     root = Path(root)
-    for path in sorted(root.rglob("*.jsonl")):
+    deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
+    paths = sorted(root.rglob("*.jsonl"))
+    for index, path in enumerate(paths):
         project, session_id, is_sidechain = classify(path, root)
-        _ingest_file(conn, path, project, session_id, is_sidechain)
+        worked = _ingest_file(conn, path, project, session_id, is_sidechain)
+        out_of_time = deadline is not None and time.monotonic() >= deadline
+        if worked and out_of_time and index + 1 < len(paths):
+            return IngestResult(partial=True)
+    return IngestResult(partial=False)
 
 
 def classify(path: Path, root: Path) -> tuple[str, str, bool]:
@@ -26,7 +41,8 @@ def classify(path: Path, root: Path) -> tuple[str, str, bool]:
     return project, path.stem, False
 
 
-def _ingest_file(conn, path, project, session_id, is_sidechain) -> None:
+def _ingest_file(conn, path, project, session_id, is_sidechain) -> bool:
+    """Ingest one file; True when it had new content."""
     conn.execute("begin immediate")
     file_id = add_file(conn, path, project, session_id, is_sidechain)
     offset, inode, head_hash = conn.execute(
@@ -35,6 +51,7 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> None:
     if offset and _was_rewritten(path, offset, inode, head_hash):
         conn.execute("delete from events where file_id = ?", (file_id,))
         offset = 0
+    start = offset
     with open(path, "rb") as handle:
         handle.seek(offset)
         for raw in handle:
@@ -47,6 +64,7 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> None:
         (offset, os.stat(path).st_ino, _head_hash(path, offset), file_id),
     )
     conn.commit()
+    return offset != start
 
 
 def _head_hash(path, offset: int) -> str:

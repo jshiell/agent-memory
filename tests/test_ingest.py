@@ -181,6 +181,28 @@ def test_own_tool_calls_and_results_are_not_indexed_even_across_ingest_runs(proj
     assert db.execute("select count(*) from events where tool_name like 'mcp__agent-memory__%'").fetchone()[0] == 0
 
 
+def test_exhausted_budget_stops_early_and_later_calls_finish_without_duplicates(projects, db):
+    for n in range(3):
+        write_lines(projects / "-work-a" / f"s{n}.jsonl", row("user", f"u{n}", f"text {n}"))
+
+    first = ingest(projects, db, budget_seconds=0)
+    assert first.partial is True
+    assert db.execute("select count(*) from events").fetchone()[0] == 1
+
+    second = ingest(projects, db, budget_seconds=0)
+    assert second.partial is True
+    third = ingest(projects, db, budget_seconds=0)
+
+    assert third.partial is False
+    assert db.execute("select count(*) from events").fetchone()[0] == 3
+
+
+def test_ingest_without_budget_is_never_partial(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "a"))
+
+    assert ingest(projects, db).partial is False
+
+
 def test_records_project_and_session_from_the_path(projects, db):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
 
