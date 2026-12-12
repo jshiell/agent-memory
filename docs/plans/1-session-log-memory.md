@@ -87,3 +87,7 @@ None (empty repo; no existing tests).
 
 ## Deviations
 
+- Cycle 2 (7c02fa2): the thinking-blocks test passed on arrival because cycle 1's text extraction already ignored non-text blocks; it is a guard, the tool_use test was the red one.
+- Cycle 5 (15c062b): the byte prefilter matches the bare words `"user"`/`"assistant"` rather than `"type":"user"`, so it does not depend on JSON spacing; the parser still decides by the real `type`.
+- Cycle 8 (9b09096): rewrite detection uses inode, stored offset and a hash of the first `min(4096, offset)` bytes. The `size` and `mtime_ns` columns planned in Decisions were dropped from the schema as unused.
+
