@@ -1,0 +1,70 @@
+import json
+
+import pytest
+
+from agent_memory.ingest import ingest
+from agent_memory.store import open_db
+
+TS = "2026-12-12T18:37:27.886Z"
+
+
+def row(row_type, uuid, text="", **extra):
+    data = {
+        "type": row_type,
+        "uuid": uuid,
+        "timestamp": TS,
+        "message": {"role": row_type, "content": text},
+    }
+    data.update(extra)
+    return json.dumps(data)
+
+
+def write_lines(path, *lines):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(line + "\n" for line in lines))
+
+
+@pytest.fixture
+def projects(tmp_path):
+    return tmp_path / "projects"
+
+
+@pytest.fixture
+def db(tmp_path):
+    return open_db(tmp_path / "index.db")
+
+
+def test_ingests_conversation_rows_in_file_order_with_ties_on_timestamp(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        row("user", "u1", "first"),
+        json.dumps({"type": "api-request", "uuid": "x"}),
+        "not json at all",
+        row("assistant", "u2", "second"),
+        row("user", "u3", "third"),
+    )
+
+    ingest(projects, db)
+
+    texts = [r[0] for r in db.execute("select text from events order by file_id, offset")]
+    assert texts == ["first", "second", "third"]
+
+
+def test_records_project_and_session_from_the_path(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hi"))
+
+    ingest(projects, db)
+
+    assert db.execute("select project, session_id, is_sidechain from files").fetchall() == [("-work-a", "s1", 0)]
+
+
+def test_nested_subagent_file_belongs_to_the_parent_session_as_sidechain(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1" / "subagents" / "agent-7.jsonl",
+        row("assistant", "a1", "from subagent", isSidechain=True),
+    )
+
+    ingest(projects, db)
+
+    assert db.execute("select project, session_id, is_sidechain from files").fetchall() == [("-work-a", "s1", 1)]
+    assert db.execute("select is_sidechain from events").fetchone() == (1,)
