@@ -37,6 +37,24 @@ def test_non_conversation_rows_are_ignored():
         assert parse_event({"type": row_type, "uuid": "x"}) is None
 
 
+def test_tool_use_block_becomes_name_and_input_json():
+    block = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
+
+    event = parse_event(assistant_row([block]))
+
+    assert event.tool_name == "Bash"
+    assert event.text == 'Bash {"command": "ls"}'
+
+
+def test_thinking_blocks_contribute_nothing():
+    blocks = [
+        {"type": "thinking", "thinking": "", "signature": "AAAA" * 100},
+        {"type": "text", "text": "answer"},
+    ]
+
+    assert parse_event(assistant_row(blocks)).text == "answer"
+
+
 def test_api_request_blob_is_ignored_even_with_user_role():
     row = {
         "type": "api-request-blob",

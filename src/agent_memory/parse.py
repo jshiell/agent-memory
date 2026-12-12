@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 
 CONVERSATION_TYPES = ("user", "assistant")
@@ -23,6 +24,7 @@ def parse_event(row: dict) -> Event | None:
     if row_type not in CONVERSATION_TYPES:
         return None
     message = row.get("message") or {}
+    content = message.get("content")
     return Event(
         uuid=row["uuid"],
         parent_uuid=row.get("parentUuid"),
@@ -33,14 +35,31 @@ def parse_event(row: dict) -> Event | None:
         git_branch=row.get("gitBranch"),
         is_sidechain=bool(row.get("isSidechain")),
         is_meta=bool(row.get("isMeta")),
-        tool_name=None,
-        text=_text_of(message.get("content")),
+        tool_name=_tool_name_of(content),
+        text=_text_of(content),
     )
+
+
+def _blocks(content) -> list[dict]:
+    return content if isinstance(content, list) else []
+
+
+def _tool_name_of(content) -> str | None:
+    for block in _blocks(content):
+        if block.get("type") == "tool_use":
+            return block.get("name")
+    return None
+
+
+def _block_text(block: dict) -> str:
+    if block.get("type") == "text":
+        return block.get("text", "")
+    if block.get("type") == "tool_use":
+        return f"{block.get('name', '')} {json.dumps(block.get('input'))}"
+    return ""
 
 
 def _text_of(content) -> str:
     if isinstance(content, str):
         return content
-    return "\n".join(
-        block.get("text", "") for block in content or [] if block.get("type") == "text"
-    )
+    return "\n".join(text for text in map(_block_text, _blocks(content)) if text)
