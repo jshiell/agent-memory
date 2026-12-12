@@ -1,7 +1,7 @@
 import pytest
 
 from agent_memory.ingest import ingest
-from agent_memory.tools import sessions_list, sessions_search
+from agent_memory.tools import sessions_list, sessions_read, sessions_search
 from transcripts import ai_title_row, row, tool_result_row, tool_use_row, write_lines
 
 
@@ -120,6 +120,75 @@ def test_search_survives_punctuation_that_is_fts_syntax(projects, db):
 
     assert [h["event_uuid"] for h in sessions_search(db, "agent-memory")] == ["u1"]
     assert [h["event_uuid"] for h in sessions_search(db, "/etc/app_config.toml")] == ["a1"]
+
+
+def _numbered_session(projects, db, n=10):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        *[row("user" if i % 2 == 0 else "assistant", f"e{i}", f"text {i}",
+              timestamp=f"2026-03-01T00:00:{i:02d}Z") for i in range(n)],
+    )
+    ingest(projects, db)
+
+
+def test_read_returns_the_session_from_the_start_in_order(projects, db):
+    _numbered_session(projects, db)
+
+    events = sessions_read(db, "s1", count=3)
+
+    assert [e["event_uuid"] for e in events] == ["e0", "e1", "e2"]
+    assert events[0]["role"] == "user"
+    assert events[0]["text"] == "text 0"
+    assert events[0]["truncated"] is False
+
+
+def test_read_windows_around_an_event(projects, db):
+    _numbered_session(projects, db)
+
+    events = sessions_read(db, "s1", around="e5", count=5)
+
+    assert [e["event_uuid"] for e in events] == ["e3", "e4", "e5", "e6", "e7"]
+
+
+def test_read_window_clamps_at_the_session_edges(projects, db):
+    _numbered_session(projects, db)
+
+    assert [e["event_uuid"] for e in sessions_read(db, "s1", around="e0", count=3)] == ["e0", "e1", "e2"]
+    assert [e["event_uuid"] for e in sessions_read(db, "s1", around="e9", count=3)] == ["e7", "e8", "e9"]
+
+
+def test_read_caps_long_text_and_flags_it(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "x" * 50))
+    ingest(projects, db)
+
+    event = sessions_read(db, "s1", max_chars=10)[0]
+
+    assert event["text"] == "x" * 10
+    assert event["truncated"] is True
+
+
+def test_read_orders_subagent_events_by_time_within_the_session(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        row("user", "u1", "first", timestamp="2026-03-01T00:00:01Z"),
+        row("assistant", "u3", "third", timestamp="2026-03-01T00:00:03Z"),
+    )
+    write_lines(
+        projects / "-work-a" / "s1" / "subagents" / "agent-1.jsonl",
+        row("assistant", "u2", "second", timestamp="2026-03-01T00:00:02Z", isSidechain=True),
+    )
+    ingest(projects, db)
+
+    assert [e["event_uuid"] for e in sessions_read(db, "s1")] == ["u1", "u2", "u3"]
+
+
+def test_read_of_an_unknown_session_or_event_raises_a_readable_error(projects, db):
+    _numbered_session(projects, db)
+
+    with pytest.raises(ValueError, match="No session"):
+        sessions_read(db, "nope")
+    with pytest.raises(ValueError, match="No event"):
+        sessions_read(db, "s1", around="nope")
 
 
 def test_search_with_an_unusable_query_raises_a_readable_error(projects, db):

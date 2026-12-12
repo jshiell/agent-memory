@@ -23,6 +23,38 @@ def sessions_search(conn, query: str, project: str | None = None, limit: int = 2
         raise ValueError(f"Unusable search query {query!r}: {error}") from error
 
 
+def sessions_read(conn, session_id: str, around: str | None = None, count: int = 20,
+                  max_chars: int = 2000) -> list[dict]:
+    """A window of `count` events in time order: from the session start, or centred on event `around`."""
+    rows = conn.execute(
+        """
+        select e.uuid, e.role, e.timestamp, e.is_sidechain, e.is_meta, e.text
+        from events e join files f on f.id = e.file_id
+        where f.session_id = ?
+        order by e.timestamp, e.file_id, e.offset
+        """,
+        (session_id,),
+    ).fetchall()
+    if not rows:
+        raise ValueError(f"No session {session_id!r} in the index.")
+    start = _window_start(rows, around, count)
+    return [
+        {"event_uuid": uuid, "role": role, "timestamp": timestamp,
+         "is_sidechain": bool(is_sidechain), "is_meta": bool(is_meta),
+         "text": text[:max_chars], "truncated": len(text) > max_chars}
+        for uuid, role, timestamp, is_sidechain, is_meta, text in rows[start:start + count]
+    ]
+
+
+def _window_start(rows, around: str | None, count: int) -> int:
+    if around is None:
+        return 0
+    position = next((i for i, row in enumerate(rows) if row[0] == around), None)
+    if position is None:
+        raise ValueError(f"No event {around!r} in this session.")
+    return max(0, min(position - count // 2, len(rows) - count))
+
+
 def _search(conn, match: str, project, limit, include_meta) -> list[dict]:
     rows = conn.execute(
         """
