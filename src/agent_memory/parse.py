@@ -56,6 +56,8 @@ def _block_text(block: dict) -> str:
         return block.get("text", "")
     if block.get("type") == "tool_use":
         return f"{block.get('name', '')} {json.dumps(block.get('input'))}"
+    if block.get("type") == "tool_result":
+        return _text_of(block.get("content"))
     return ""
 
 

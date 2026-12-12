@@ -55,6 +55,40 @@ def test_thinking_blocks_contribute_nothing():
     assert parse_event(assistant_row(blocks)).text == "answer"
 
 
+def user_row(content, **extra):
+    row = {"type": "user", "uuid": "u2", "message": {"role": "user", "content": content}}
+    row.update(extra)
+    return row
+
+
+def test_user_string_content_is_text():
+    event = parse_event(user_row("fix the bug"))
+
+    assert event.role == "user"
+    assert event.text == "fix the bug"
+
+
+def test_tool_result_string_content_is_text():
+    block = {"type": "tool_result", "tool_use_id": "t1", "content": "file1\nfile2"}
+
+    assert parse_event(user_row([block])).text == "file1\nfile2"
+
+
+def test_tool_result_list_keeps_only_text_blocks():
+    inner = [
+        {"type": "text", "text": "visible"},
+        {"type": "tool_reference", "tool_name": "Read"},
+        {"type": "image", "source": {"type": "base64", "data": "AAAA"}},
+    ]
+    block = {"type": "tool_result", "tool_use_id": "t1", "content": inner}
+
+    assert parse_event(user_row([block])).text == "visible"
+
+
+def test_is_meta_flag_is_carried():
+    assert parse_event(user_row("skill body", isMeta=True)).is_meta is True
+
+
 def test_api_request_blob_is_ignored_even_with_user_role():
     row = {
         "type": "api-request-blob",
