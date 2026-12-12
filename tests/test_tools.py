@@ -1,5 +1,7 @@
+import pytest
+
 from agent_memory.ingest import ingest
-from agent_memory.tools import sessions_list
+from agent_memory.tools import sessions_list, sessions_search
 from transcripts import ai_title_row, row, tool_result_row, tool_use_row, write_lines
 
 
@@ -73,3 +75,55 @@ def test_project_filter_and_limit(projects, db):
     assert {s["project"] for s in sessions_list(db, project="-work-a")} == {"-work-a"}
     assert len(sessions_list(db, project="-work-a")) == 2
     assert len(sessions_list(db, limit=1)) == 1
+
+
+def _search_fixture(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        row("user", "u1", "how do I configure the agent-memory server", timestamp="2026-02-01T00:00:00Z"),
+        row("assistant", "a1", "edit /etc/app_config.toml", timestamp="2026-02-01T00:01:00Z"),
+        row("user", "m1", "configure skill expansion", isMeta=True),
+    )
+    write_lines(projects / "-work-b" / "s2.jsonl", row("user", "u2", "configure the other thing"))
+    ingest(projects, db)
+
+
+def test_search_returns_hits_with_session_event_snippet_and_timestamp(projects, db):
+    _search_fixture(projects, db)
+
+    hits = sessions_search(db, "server", project="-work-a")
+
+    assert len(hits) == 1
+    assert hits[0]["session_id"] == "s1"
+    assert hits[0]["event_uuid"] == "u1"
+    assert hits[0]["timestamp"] == "2026-02-01T00:00:00Z"
+    assert "server" in hits[0]["snippet"]
+
+
+def test_search_filters_by_project(projects, db):
+    _search_fixture(projects, db)
+
+    assert {h["project"] for h in sessions_search(db, "configure", project="-work-b")} == {"-work-b"}
+
+
+def test_search_excludes_meta_rows_by_default(projects, db):
+    _search_fixture(projects, db)
+
+    uuids = {h["event_uuid"] for h in sessions_search(db, "configure")}
+
+    assert "m1" not in uuids
+    assert {"u1", "u2"} <= uuids
+
+
+def test_search_survives_punctuation_that_is_fts_syntax(projects, db):
+    _search_fixture(projects, db)
+
+    assert [h["event_uuid"] for h in sessions_search(db, "agent-memory")] == ["u1"]
+    assert [h["event_uuid"] for h in sessions_search(db, "/etc/app_config.toml")] == ["a1"]
+
+
+def test_search_with_an_unusable_query_raises_a_readable_error(projects, db):
+    _search_fixture(projects, db)
+
+    with pytest.raises(ValueError, match="search query"):
+        sessions_search(db, "   ")
