@@ -95,5 +95,6 @@ None (empty repo; no existing tests).
 - Cycle 12 (b3682a4): the ingest time budget is checked between files that had new content (per-file granularity, not mid-file).
 - Cycle 13 (07f78b6): the `last-prompt` title fallback is dropped. Title is the latest `ai-title`, else the first non-meta, non-tool-result user prompt. Added `files.title` and `events.is_tool_result` columns.
 - Cycle 16 (c693f31): the read-only authorizer also permits `PRAGMA data_version`, which FTS5 runs internally; every other pragma stays denied. `tests/conftest.py` gained a `db_path` fixture.
+- Cycle 15 (0c66cea): `sessions_read` and the title-prompt lookup order by `(timestamp, file_id, offset)`, not `(file_id, offset)`, so a session's main file and its subagent files merge into one timeline. Within one file, rows with missing or out-of-order timestamps can therefore be reordered. Pending the user's decision whether to keep offset order inside a file.
 - Cycle 17 (c836264): tool `ValueError`s are converted to the SDK's `ToolError` so they come back as readable error results.
 

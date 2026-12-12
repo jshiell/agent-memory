@@ -56,6 +56,25 @@ def test_each_call_ingests_new_transcripts_first(server, projects):
     assert [s["session_id"] for s in sessions] == ["s1"]
 
 
+def test_each_call_uses_its_own_connection(server, monkeypatch):
+    import agent_memory.server as server_module
+
+    opened = []
+    real_open_db = server_module.open_db
+
+    def recording_open_db(path):
+        conn = real_open_db(path)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(server_module, "open_db", recording_open_db)
+
+    call(server, "sessions_list")
+    call(server, "sessions_list")
+
+    assert len(opened) == 2 and opened[0] is not opened[1]
+
+
 def test_search_and_read_work_through_the_server(server, projects):
     write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "find the needle"))
 
