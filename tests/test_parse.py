@@ -1,3 +1,5 @@
+import json
+
 from agent_memory.parse import parse_event, parse_title
 
 
@@ -37,13 +39,13 @@ def test_non_conversation_rows_are_ignored():
         assert parse_event({"type": row_type, "uuid": "x"}) is None
 
 
-def test_tool_use_block_becomes_name_and_input_json():
+def test_tool_use_block_becomes_name_and_labelled_input():
     block = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
 
     event = parse_event(assistant_row([block]))
 
     assert event.tool_name == "Bash"
-    assert event.text == 'Bash {"command": "ls"}'
+    assert event.text == "Bash\ncommand: ls"
 
 
 def test_thinking_blocks_contribute_nothing():
@@ -101,3 +103,33 @@ def test_api_request_blob_is_ignored_even_with_user_role():
 def test_lone_surrogates_in_text_and_titles_are_replaced():
     assert parse_event(user_row("before \ud83d after")).text == "before \ufffd after"
     assert parse_title({"type": "ai-title", "aiTitle": "cut \ud83d off"}) == "cut \ufffd off"
+
+
+def test_tool_input_values_are_unescaped_and_nested_values_labelled():
+    tool_input = {
+        "content": "alpha\nbravo\tcafé",
+        "edits": [{"old": "x", "new": "y"}],
+        "tags": ["one", "two"],
+        "count": 3,
+        "force": True,
+    }
+
+    event = parse_event(assistant_row([{"type": "tool_use", "id": "t1", "name": "Write", "input": tool_input}]))
+
+    assert event.text == (
+        "Write\ncontent: alpha\nbravo\tcafé\nold: x\nnew: y\ntags: one\ntags: two\ncount: 3\nforce: true"
+    )
+
+
+def test_original_tool_input_is_kept_as_json():
+    blocks = [
+        {"type": "text", "text": "running"},
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}},
+        {"type": "tool_use", "id": "t2", "name": "Read", "input": {"path": "a"}},
+    ]
+
+    assert json.loads(parse_event(assistant_row(blocks)).tool_input) == [
+        {"name": "Bash", "input": {"command": "ls"}},
+        {"name": "Read", "input": {"path": "a"}},
+    ]
+    assert parse_event(assistant_row([{"type": "text", "text": "hi"}])).tool_input is None

@@ -5,8 +5,9 @@ import threading
 import pytest
 
 from agent_memory import store
+from agent_memory.backup import back_up
 from agent_memory.parse import Event
-from agent_memory.store import SCHEMA_VERSION, add_file, back_up, insert_event, open_db
+from agent_memory.store import SCHEMA_VERSION, add_file, insert_event, open_db
 
 
 def make_event(uuid="u1", text="hello world", **overrides):

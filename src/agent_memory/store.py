@@ -1,13 +1,13 @@
 import fcntl
-import itertools
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
+from agent_memory.migrate import migrate_v1_to_v2
 from agent_memory.parse import Event
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 create table files(
@@ -16,10 +16,12 @@ create table files(
     project text not null,
     session_id text not null,
     is_sidechain integer not null default 0,
-    offset integer not null default 0,
+    ingested_to integer not null default 0,
     inode integer not null default 0,
     head_hash text not null default '',
-    title text
+    tail_hash text not null default '',
+    title text,
+    custom_title text
 );
 create table events(
     id integer primary key,
@@ -37,7 +39,15 @@ create table events(
     tool_name text,
     is_tool_result integer not null default 0,
     text text not null,
+    tool_input text,
     unique(file_id, uuid)
+);
+create table skipped_lines(
+    file_id integer not null references files(id),
+    offset integer not null,
+    error text not null,
+    raw blob not null,
+    unique(file_id, offset, raw)
 );
 create table own_tool_calls(tool_use_id text primary key);
 create index events_file_offset on events(file_id, offset);
@@ -63,7 +73,7 @@ def open_db(path) -> sqlite3.Connection:
         with _setup_lock(path):
             conn = sqlite3.connect(path, timeout=30)
             try:
-                _prepare(conn)
+                _prepare(conn, path)
             except BaseException:
                 conn.close()
                 raise
@@ -72,7 +82,7 @@ def open_db(path) -> sqlite3.Connection:
     return conn
 
 
-def _prepare(conn) -> None:
+def _prepare(conn, path: Path) -> None:
     conn.execute("pragma journal_mode=wal")
     conn.execute("pragma busy_timeout=30000")
     version = conn.execute("pragma user_version").fetchone()[0]
@@ -83,26 +93,8 @@ def _prepare(conn) -> None:
         )
     if version == 0:
         conn.executescript(f"begin; {SCHEMA} pragma user_version={SCHEMA_VERSION}; commit;")
-
-
-def back_up(path: Path, version: int) -> Path:
-    """Copy the database beside itself, never replacing an earlier backup.
-
-    Uses its own connection: a backup from a connection that is itself writing never finishes."""
-    target = _free_backup_path(path, version)
-    partial = path.with_name(path.name + ".bak.tmp")
-    partial.unlink(missing_ok=True)
-    partial.touch(mode=0o600)
-    with closing(sqlite3.connect(path, timeout=30)) as source, closing(sqlite3.connect(partial)) as copy:
-        source.backup(copy)
-    partial.rename(target)
-    return target
-
-
-def _free_backup_path(path: Path, version: int) -> Path:
-    first = path.with_name(f"{path.name}.v{version}.bak")
-    numbered = (first.with_name(f"{first.name}.{n}") for n in itertools.count(2))
-    return next(candidate for candidate in itertools.chain([first], numbered) if not candidate.exists())
+    elif version == 1:
+        migrate_v1_to_v2(conn, path)
 
 
 @contextmanager
@@ -127,12 +119,13 @@ def add_file(conn, path, project, session_id, is_sidechain=False) -> int:
 def insert_event(conn, file_id, offset, event: Event) -> None:
     conn.execute(
         "insert into events(file_id, offset, uuid, parent_uuid, message_id, role, timestamp,"
-        " cwd, git_branch, is_sidechain, is_meta, tool_name, is_tool_result, text)"
-        " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " cwd, git_branch, is_sidechain, is_meta, tool_name, is_tool_result, text, tool_input)"
+        " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             file_id, offset, event.uuid, event.parent_uuid, event.message_id, event.role,
             event.timestamp, event.cwd, event.git_branch, int(event.is_sidechain),
             int(event.is_meta), event.tool_name, int(bool(event.result_ids)), event.text,
+            event.tool_input,
         ),
     )
 

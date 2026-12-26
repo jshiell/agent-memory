@@ -135,4 +135,6 @@ To undo: quit all sessions, check out the previous commit, remove `index.db`, `i
 
 ## Deviations
 
-None yet.
+- Cycle 5: the backup is taken after converting but before committing, not before converting. The second connection still sees version 1 until the commit. In the planned order, a migration that kept failing would leave another 32 MB backup on every tool call.
+- Cycle 5: the migration lives in a new `migrate.py` with its tests in `tests/test_migrate.py`, and the cycle 4 backup helper moved from `store.py` to `backup.py` to avoid an import cycle. The version 1 schema is frozen in `tests/schema_v1.sql`.
+- Cycle 5: `test_tool_use_block_becomes_name_and_input_json` was also renamed, to `test_tool_use_block_becomes_name_and_labelled_input`.

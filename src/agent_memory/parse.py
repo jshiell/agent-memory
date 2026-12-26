@@ -20,6 +20,7 @@ class Event:
     tool_name: str | None
     text: str
     tool_calls: tuple[tuple[str, str], ...] = ()  # (tool_use id, tool name)
+    tool_input: str | None = None  # the original tool calls as JSON: [{"name", "input"}, ...]
     result_ids: tuple[str, ...] = ()  # tool_use ids this row answers
 
 
@@ -29,6 +30,7 @@ def parse_event(row: dict) -> Event | None:
         return None
     message = row.get("message") or {}
     content = message.get("content")
+    calls = [block for block in _blocks(content) if block.get("type") == "tool_use"]
     return Event(
         uuid=row["uuid"],
         parent_uuid=row.get("parentUuid"),
@@ -41,11 +43,8 @@ def parse_event(row: dict) -> Event | None:
         is_meta=bool(row.get("isMeta")),
         tool_name=_tool_name_of(content),
         text=storable(_text_of(content)),
-        tool_calls=tuple(
-            (block.get("id", ""), block.get("name", ""))
-            for block in _blocks(content)
-            if block.get("type") == "tool_use"
-        ),
+        tool_calls=tuple((call.get("id", ""), call.get("name", "")) for call in calls),
+        tool_input=tool_input_json((call.get("name", ""), call.get("input")) for call in calls) if calls else None,
         result_ids=tuple(
             block.get("tool_use_id", "")
             for block in _blocks(content)
@@ -64,6 +63,24 @@ def storable(text: str) -> str:
     return LONE_SURROGATE.sub("\ufffd", text)
 
 
+def tool_call_text(name: str, tool_input) -> str:
+    """The tool name, then one `key: value` line per value. Values are not escaped, so every word is searchable."""
+    return "\n".join([name, *_labelled_values(tool_input)])
+
+
+def tool_input_json(calls) -> str:
+    return json.dumps([{"name": name, "input": tool_input} for name, tool_input in calls])
+
+
+def _labelled_values(value, key: str = "") -> list[str]:
+    if isinstance(value, dict):
+        return [line for name, item in value.items() for line in _labelled_values(item, name)]
+    if isinstance(value, list):
+        return [line for item in value for line in _labelled_values(item, key)]
+    text = value if isinstance(value, str) else json.dumps(value)
+    return [f"{key}: {text}" if key else text]
+
+
 def _blocks(content) -> list[dict]:
     return content if isinstance(content, list) else []
 
@@ -79,7 +96,7 @@ def _block_text(block: dict) -> str:
     if block.get("type") == "text":
         return block.get("text", "")
     if block.get("type") == "tool_use":
-        return f"{block.get('name', '')} {json.dumps(block.get('input'))}"
+        return tool_call_text(block.get("name", ""), block.get("input"))
     if block.get("type") == "tool_result":
         return _text_of(block.get("content"))
     return ""

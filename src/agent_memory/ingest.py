@@ -53,7 +53,7 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> bool:
     conn.execute("begin immediate")
     file_id = add_file(conn, path, project, session_id, is_sidechain)
     offset, inode, head_hash = conn.execute(
-        "select offset, inode, head_hash from files where id = ?", (file_id,)
+        "select ingested_to, inode, head_hash from files where id = ?", (file_id,)
     ).fetchone()
     if offset and _was_rewritten(path, offset, inode, head_hash):
         conn.execute("delete from events where file_id = ?", (file_id,))
@@ -67,7 +67,7 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> bool:
             _ingest_line(conn, file_id, offset, raw)
             offset += len(raw)
     conn.execute(
-        "update files set offset = ?, inode = ?, head_hash = ? where id = ?",
+        "update files set ingested_to = ?, inode = ?, head_hash = ? where id = ?",
         (offset, os.stat(path).st_ino, _head_hash(path, offset), file_id),
     )
     conn.commit()
