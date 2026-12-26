@@ -174,3 +174,9 @@ def test_not_found_error_from_a_complete_index_has_no_such_note(server):
 
 def test_binary_cell_does_not_break_the_query_tool(server):
     assert call(server, "sessions_query", sql="select x'ff'").structured_content["rows"] == [["<binary, 1 bytes>"]]
+
+
+def test_query_description_covers_the_skipped_lines_table(server):
+    description = next(t for t in list_tools(server) if t.name == "sessions_query").description
+
+    assert "skipped_lines(file_id, offset, error, raw)" in description

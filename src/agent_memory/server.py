@@ -19,7 +19,7 @@ PROJECT_NOTE = (
     "The project filter takes the encoded folder name that sessions_list returns, such as -Users-me-Projects-app."
 )
 PARTIAL_NOTE = "The index is still catching up with recent transcripts, so try again."
-TABLES = ("files", "events")
+TABLES = ("files", "events", "skipped_lines")
 
 
 def _readable_errors(function):
