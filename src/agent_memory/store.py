@@ -61,15 +61,27 @@ def open_db(path) -> sqlite3.Connection:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with _setup_lock(path):
             conn = sqlite3.connect(path, timeout=30)
-            conn.execute("pragma journal_mode=wal")
-            conn.execute("pragma busy_timeout=30000")
-            if conn.execute("pragma user_version").fetchone()[0] == 0:
-                conn.executescript(SCHEMA)
-                conn.execute(f"pragma user_version={SCHEMA_VERSION}")
-                conn.commit()
+            try:
+                _prepare(conn)
+            except BaseException:
+                conn.close()
+                raise
     finally:
         os.umask(previous_umask)
     return conn
+
+
+def _prepare(conn) -> None:
+    conn.execute("pragma journal_mode=wal")
+    conn.execute("pragma busy_timeout=30000")
+    version = conn.execute("pragma user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise ValueError(
+            f"The index was written by a newer version of agent-memory (schema {version}, "
+            f"this version knows {SCHEMA_VERSION}). Update agent-memory or restart the session."
+        )
+    if version == 0:
+        conn.executescript(f"begin; {SCHEMA} pragma user_version={SCHEMA_VERSION}; commit;")
 
 
 @contextmanager

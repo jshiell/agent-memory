@@ -3,6 +3,7 @@ import stat
 
 import pytest
 
+from agent_memory import store
 from agent_memory.parse import Event
 from agent_memory.store import SCHEMA_VERSION, add_file, insert_event, open_db
 
@@ -76,3 +77,34 @@ def test_same_uuid_in_different_files_is_allowed(db):
     insert_event(db, second, 0, make_event())
 
     assert db.execute("select count(*) from events").fetchone()[0] == 2
+
+
+def test_interrupted_schema_creation_leaves_a_database_that_opens_next_time(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "SCHEMA", store.SCHEMA + "create table broken(")
+        with pytest.raises(sqlite3.Error):
+            open_db(path)
+
+    assert open_db(path).execute("select count(*) from events").fetchone() == (0,)
+
+
+def test_database_from_a_newer_version_is_refused_and_its_connection_closed(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    conn = open_db(path)
+    conn.execute(f"pragma user_version={SCHEMA_VERSION + 1}")
+    conn.close()
+    opened = []
+    real_connect = sqlite3.connect
+
+    def recording_connect(*args, **kwargs):
+        opened.append(real_connect(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", recording_connect)
+
+    with pytest.raises(ValueError, match="newer version of agent-memory"):
+        open_db(path)
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].execute("select 1")
