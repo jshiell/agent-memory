@@ -322,3 +322,31 @@ def test_identical_file_with_a_new_inode_leaves_no_duplicates(projects, db):
     ingest(projects, db)
 
     assert stored(db) == [("a", 1), ("b", 1)]
+
+
+def test_rewrite_beyond_the_first_4_kb_is_detected(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    long_line = row("user", "long", "z" * 5000)
+    write_lines(path, long_line, row("user", "a", "old_tail"))
+    ingest(projects, db)
+
+    write_lines(path, long_line, row("user", "a", "new_tail"), row("user", "b", "more"))
+    ingest(projects, db)
+
+    assert stored(db) == [("long", 1), ("a", 1), ("b", 1)]
+    assert hits(db, "old_tail") == 0
+    assert hits(db, "new_tail") == 1
+
+
+def test_missing_tail_hash_from_a_migrated_index_is_filled_in_not_treated_as_a_rewrite(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, *version("a"))
+    ingest(projects, db)
+    db.execute("update files set tail_hash = ''")
+    db.commit()
+    event_ids = db.execute("select id from events").fetchall()
+
+    ingest(projects, db)
+
+    assert db.execute("select id from events").fetchall() == event_ids
+    assert db.execute("select tail_hash from files").fetchone() != ("",)

@@ -10,7 +10,7 @@ from agent_memory.parse import parse_event, parse_title
 from agent_memory.store import add_file, insert_event, keep_skipped_line, set_events_aside, set_title
 
 INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"')
-HEAD_BYTES = 4096
+FINGERPRINT_BYTES = 4096
 OWN_TOOL_PREFIX = "mcp__agent-memory__"
 # What a line of unexpected shape can raise. Other SQLite errors (locked, disk full) are not the
 # line's fault, so they must stop the ingest rather than skip good data.
@@ -59,40 +59,53 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> bool:
     """Ingest one file; True when it had new content."""
     conn.execute("begin immediate")
     file_id = add_file(conn, path, project, session_id, is_sidechain)
-    offset, inode, head_hash = conn.execute(
-        "select ingested_to, inode, head_hash from files where id = ?", (file_id,)
-    ).fetchone()
-    if offset and _was_rewritten(path, offset, inode, head_hash):
-        set_events_aside(conn, file_id, offset)
-        offset = 0
-    start = offset
+    # One handle throughout, so a file replaced part-way cannot mix two versions.
     with open(path, "rb") as handle:
+        start = _resume_position(conn, file_id, handle)
+        offset = start
         handle.seek(offset)
         for raw in handle:
             if not raw.endswith(b"\n"):
                 break
             _ingest_line(conn, file_id, offset, raw)
             offset += len(raw)
+        inode, head_hash, tail_hash = _fingerprint(handle, offset)
     conn.execute(
-        "update files set ingested_to = ?, inode = ?, head_hash = ? where id = ?",
-        (offset, os.stat(path).st_ino, _head_hash(path, offset), file_id),
+        "update files set ingested_to = ?, inode = ?, head_hash = ?, tail_hash = ? where id = ?",
+        (offset, inode, head_hash, tail_hash, file_id),
     )
     conn.commit()
     return offset != start
 
 
-def _head_hash(path, offset: int) -> str:
-    with open(path, "rb") as handle:
-        return hashlib.sha256(handle.read(min(HEAD_BYTES, offset))).hexdigest()
+def _resume_position(conn, file_id, handle) -> int:
+    """Where to continue reading: 0 for a new file or one rewritten since the last ingest."""
+    ingested_to, *stored = conn.execute(
+        "select ingested_to, inode, head_hash, tail_hash from files where id = ?", (file_id,)
+    ).fetchone()
+    if ingested_to and _was_rewritten(handle, ingested_to, *stored):
+        set_events_aside(conn, file_id, ingested_to)
+        return 0
+    return ingested_to
 
 
-def _was_rewritten(path, offset: int, inode: int, head_hash: str) -> bool:
-    stat = os.stat(path)
-    return (
-        stat.st_size < offset
-        or stat.st_ino != inode
-        or _head_hash(path, offset) != head_hash
-    )
+def _was_rewritten(handle, ingested_to: int, inode: int, head_hash: str, tail_hash: str) -> bool:
+    if os.fstat(handle.fileno()).st_size < ingested_to:
+        return True
+    current_inode, current_head, current_tail = _fingerprint(handle, ingested_to)
+    tail_changed = tail_hash != "" and current_tail != tail_hash  # empty in rows migrated from version 1
+    return current_inode != inode or current_head != head_hash or tail_changed
+
+
+def _fingerprint(handle, end: int) -> tuple[int, str, str]:
+    """Inode plus hashes of the first and last few KB of the part of the file before `end`."""
+    size = min(FINGERPRINT_BYTES, end)
+    return os.fstat(handle.fileno()).st_ino, _hash_at(handle, 0, size), _hash_at(handle, end - size, size)
+
+
+def _hash_at(handle, start: int, size: int) -> str:
+    handle.seek(start)
+    return hashlib.sha256(handle.read(size)).hexdigest()
 
 
 def _ingest_line(conn, file_id, offset, raw: bytes) -> None:
