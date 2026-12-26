@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_memory.parse import parse_event, parse_title
-from agent_memory.store import add_file, insert_event, keep_skipped_line, set_title
+from agent_memory.store import add_file, insert_event, keep_skipped_line, set_events_aside, set_title
 
 INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"')
 HEAD_BYTES = 4096
@@ -63,7 +63,7 @@ def _ingest_file(conn, path, project, session_id, is_sidechain) -> bool:
         "select ingested_to, inode, head_hash from files where id = ?", (file_id,)
     ).fetchone()
     if offset and _was_rewritten(path, offset, inode, head_hash):
-        conn.execute("delete from events where file_id = ?", (file_id,))
+        set_events_aside(conn, file_id, offset)
         offset = 0
     start = offset
     with open(path, "rb") as handle:

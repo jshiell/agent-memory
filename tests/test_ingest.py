@@ -5,7 +5,7 @@ import pytest
 
 from agent_memory.ingest import ingest
 from agent_memory.store import open_db
-from transcripts import row, tool_result_row, tool_use_row, write_lines
+from transcripts import ai_title_row, row, tool_result_row, tool_use_row, write_lines
 
 
 def test_ingests_conversation_rows_in_file_order_with_ties_on_timestamp(projects, db):
@@ -69,7 +69,7 @@ def test_file_rewritten_with_different_content_is_reingested_from_scratch(projec
     assert db.execute("select count(*) from events_fts where events_fts match 'new_alpha'").fetchone()[0] == 1
 
 
-def test_file_truncated_below_stored_offset_is_reingested(projects, db):
+def test_file_truncated_below_stored_offset_is_reingested_and_keeps_its_history(projects, db):
     path = projects / "-work-a" / "s1.jsonl"
     write_lines(path, row("user", "u1", "one"), row("user", "u2", "two"))
     ingest(projects, db)
@@ -77,7 +77,9 @@ def test_file_truncated_below_stored_offset_is_reingested(projects, db):
     write_lines(path, row("user", "u9", "z"))
     ingest(projects, db)
 
-    assert [r[0] for r in db.execute("select text from events")] == ["z"]
+    assert [r[0] for r in db.execute("select text from events order by offset")] == ["one", "two", "z"]
+    assert hits(db, "one") == hits(db, "z") == 1
+    assert db.execute("select count(*) from files").fetchone()[0] == 1
 
 
 def test_rows_survive_deletion_of_the_source_file(projects, db):
@@ -243,3 +245,80 @@ def test_bad_line_is_kept_aside_and_everything_else_is_ingested(projects, db, ba
     assert {r[0] for r in db.execute("select uuid from events")} == {"before", "after", "other"}
     assert db.execute("select raw from skipped_lines").fetchall() == [(bad_line.encode() + b"\n",)]
     assert db.execute("select count(*) from skipped_lines where error = ''").fetchone()[0] == 0
+
+
+def version(*uuids):
+    return [row("user", uuid, f"text_{uuid}") for uuid in uuids]
+
+
+def stored(db):
+    """(uuid, still in the transcript) for every event, vanished ones first."""
+    return db.execute("select uuid, offset >= 0 from events order by offset").fetchall()
+
+
+def test_event_that_vanishes_and_returns_is_stored_once(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+
+    write_lines(path, *version("a", "b", "c"))
+    ingest(projects, db)
+    write_lines(path, *version("a", "c"))
+    ingest(projects, db)
+    assert stored(db) == [("b", 0), ("a", 1), ("c", 1)]
+    write_lines(path, *version("a", "b", "c"))
+    ingest(projects, db)
+
+    assert stored(db) == [("a", 1), ("b", 1), ("c", 1)]
+    assert hits(db, "text_b") == 1
+
+
+def test_rewrite_seen_half_finished_stores_each_event_once(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, *version("a", "b", "c"))
+    ingest(projects, db)
+
+    path.write_text("")
+    ingest(projects, db)
+    assert stored(db) == [("a", 0), ("b", 0), ("c", 0)]
+    write_lines(path, *version("a"))
+    ingest(projects, db)
+    assert stored(db) == [("b", 0), ("c", 0), ("a", 1)]
+    write_lines(path, *version("a", "b", "c", "d"))
+    ingest(projects, db)
+
+    assert stored(db) == [("a", 1), ("b", 1), ("c", 1), ("d", 1)]
+
+
+def test_bad_line_in_a_rewrite_does_not_remove_the_event_it_replaces(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, *version("a", "b"))
+    ingest(projects, db)
+
+    write_lines(path, row("user", "a", "changed", cwd={"not": "text"}))
+    ingest(projects, db)
+
+    assert stored(db) == [("a", 0), ("b", 0)]
+    assert hits(db, "text_a") == 1
+
+
+def test_title_survives_a_rewrite(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, ai_title_row("Kept title"), *version("a", "b"))
+    ingest(projects, db)
+
+    write_lines(path, *version("z"))
+    ingest(projects, db)
+
+    assert db.execute("select title from files").fetchall() == [("Kept title",)]
+
+
+def test_identical_file_with_a_new_inode_leaves_no_duplicates(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, *version("a", "b"))
+    ingest(projects, db)
+
+    copy = path.with_name("copy.tmp")
+    copy.write_bytes(path.read_bytes())
+    copy.replace(path)
+    ingest(projects, db)
+
+    assert stored(db) == [("a", 1), ("b", 1)]

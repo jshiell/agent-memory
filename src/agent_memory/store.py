@@ -116,7 +116,14 @@ def add_file(conn, path, project, session_id, is_sidechain=False) -> int:
     return conn.execute("select id from files where path = ?", (str(path),)).fetchone()[0]
 
 
+def set_events_aside(conn, file_id, ingested_to: int) -> None:
+    """Give a rewritten file's events negative offsets: kept and searchable, but no longer in the transcript."""
+    conn.execute("update events set offset = offset - ? where file_id = ?", (ingested_to, file_id))
+
+
 def insert_event(conn, file_id, offset, event: Event) -> None:
+    """Store an event, replacing the copy set aside when its file was rewritten, if there is one."""
+    conn.execute("delete from events where file_id = ? and uuid = ? and offset < 0", (file_id, event.uuid))
     conn.execute(
         "insert into events(file_id, offset, uuid, parent_uuid, message_id, role, timestamp,"
         " cwd, git_branch, is_sidechain, is_meta, tool_name, is_tool_result, text, tool_input)"
