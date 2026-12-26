@@ -5,7 +5,11 @@ Checks only the user can do. Mark one verified only with evidence (date and what
 ## Upgrade the live index to schema version 2
 
 - **From:** plan 2 (`docs/plans/2-ingest-correctness.md`), cycle 5
-- **Status:** not verified
+- **Status:** verified 2026-12-26
+- **Evidence:**
+  - The index is at version 2 and passes its integrity check: 592 sessions and 17,692 events, up from 591 and 17,442 in `index.db.v1.bak`.
+  - Compared row by row with the backup: no events, files or titles missing, and no other text changed. All 5,636 tool calls have their original input.
+  - `sessions_search` found two old tool calls by words that begin a line ("Consequences", "removals"). The backup's index does not find those calls.
 
 Steps:
 
