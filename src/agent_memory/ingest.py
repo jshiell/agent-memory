@@ -1,16 +1,23 @@
 import hashlib
 import json
 import os
+import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent_memory.parse import parse_event, parse_title
-from agent_memory.store import add_file, insert_event, set_title
+from agent_memory.store import add_file, insert_event, keep_skipped_line, set_title
 
 INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"')
 HEAD_BYTES = 4096
 OWN_TOOL_PREFIX = "mcp__agent-memory__"
+# What a line of unexpected shape can raise. Other SQLite errors (locked, disk full) are not the
+# line's fault, so they must stop the ingest rather than skip good data.
+BAD_LINE_ERRORS = (
+    ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError,
+    sqlite3.IntegrityError, sqlite3.ProgrammingError,
+)
 
 
 @dataclass(frozen=True)
@@ -91,12 +98,19 @@ def _was_rewritten(path, offset: int, inode: int, head_hash: str) -> bool:
 def _ingest_line(conn, file_id, offset, raw: bytes) -> None:
     if not any(marker in raw for marker in INTERESTING_MARKERS):
         return
+    conn.execute("savepoint line")
     try:
-        data = json.loads(raw)
-        title = parse_title(data)
-        event = parse_event(data)
-    except (ValueError, KeyError):
-        return
+        _store_line(conn, file_id, offset, raw)
+    except BAD_LINE_ERRORS as error:
+        conn.execute("rollback to line")
+        keep_skipped_line(conn, file_id, offset, f"{type(error).__name__}: {error}", raw)
+    conn.execute("release line")
+
+
+def _store_line(conn, file_id, offset, raw: bytes) -> None:
+    data = json.loads(raw)
+    title = parse_title(data)
+    event = parse_event(data)
     if title is not None:
         set_title(conn, file_id, title)
     if event is None or _is_own_tool_traffic(conn, event):

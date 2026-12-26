@@ -1,6 +1,8 @@
 import json
 import threading
 
+import pytest
+
 from agent_memory.ingest import ingest
 from agent_memory.store import open_db
 from transcripts import row, tool_result_row, tool_use_row, write_lines
@@ -216,3 +218,28 @@ def test_unreadable_file_is_counted_and_the_rest_are_ingested(projects, db):
     assert result.unreadable_files == 1
     assert db.in_transaction is False
     assert db.execute("select session_id from files").fetchall() == [("s2",)]
+
+
+BAD_LINES = {
+    "repeated uuid": row("user", "before", "again"),
+    "null uuid": row("user", None, "x"),
+    "not an object": '["user"]',
+    "string message": json.dumps({"type": "user", "uuid": "bad", "message": "hi"}),
+    "string block": json.dumps({"type": "user", "uuid": "bad", "message": {"content": ["hi"]}}),
+    "null tool name": tool_use_row("bad", "t1", None),
+    "object as timestamp": row("user", "bad", "x", timestamp={"at": 1}),
+    "broken json": '{"type": "user", ',
+}
+
+
+@pytest.mark.parametrize("bad_line", BAD_LINES.values(), ids=BAD_LINES.keys())
+def test_bad_line_is_kept_aside_and_everything_else_is_ingested(projects, db, bad_line):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "before", "x"), bad_line, row("user", "after", "x"))
+    write_lines(projects / "-work-b" / "s2.jsonl", row("user", "other", "x"))
+
+    ingest(projects, db)
+    ingest(projects, db)
+
+    assert {r[0] for r in db.execute("select uuid from events")} == {"before", "after", "other"}
+    assert db.execute("select raw from skipped_lines").fetchall() == [(bad_line.encode() + b"\n",)]
+    assert db.execute("select count(*) from skipped_lines where error = ''").fetchone()[0] == 0

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from agent_memory.migrate import migrate_v1_to_v2
-from agent_memory.parse import Event
+from agent_memory.parse import Event, storable
 
 SCHEMA_VERSION = 2
 
@@ -132,3 +132,11 @@ def insert_event(conn, file_id, offset, event: Event) -> None:
 
 def set_title(conn, file_id, title: str) -> None:
     conn.execute("update files set title = ? where id = ?", (title, file_id))
+
+
+def keep_skipped_line(conn, file_id, offset, error: str, raw: bytes) -> None:
+    """Keep a line that could not be stored; its transcript may be deleted before a fix arrives."""
+    conn.execute(
+        "insert or ignore into skipped_lines(file_id, offset, error, raw) values (?,?,?,?)",
+        (file_id, offset, storable(error), raw),
+    )
