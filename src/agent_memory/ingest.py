@@ -28,10 +28,10 @@ class IngestResult:
 
 def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
     """Ingest new transcript bytes. The budget is checked between files that had new content,
-    so every call makes progress and repeated calls converge."""
+    so every call makes progress and repeated calls converge. The newest files come first."""
     root = Path(root)
     deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
-    paths = sorted(root.rglob("*.jsonl"))
+    paths = _newest_first(root)
     unreadable = 0
     for index, path in enumerate(paths):
         project, session_id, is_sidechain = classify(path, root)
@@ -45,6 +45,16 @@ def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
         if worked and out_of_time and index + 1 < len(paths):
             return IngestResult(partial=True, unreadable_files=unreadable)
     return IngestResult(partial=False, unreadable_files=unreadable)
+
+
+def _newest_first(root: Path) -> list[Path]:
+    modified = {}
+    for path in root.rglob("*.jsonl"):
+        try:
+            modified[path] = path.stat().st_mtime
+        except FileNotFoundError:
+            pass  # deleted since it was listed
+    return sorted(modified, key=lambda path: (-modified[path], path))
 
 
 def classify(path: Path, root: Path) -> tuple[str, str, bool]:

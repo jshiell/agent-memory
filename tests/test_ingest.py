@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 
 import pytest
@@ -350,3 +351,15 @@ def test_missing_tail_hash_from_a_migrated_index_is_filled_in_not_treated_as_a_r
 
     assert db.execute("select id from events").fetchall() == event_ids
     assert db.execute("select tail_hash from files").fetchone() != ("",)
+
+
+def test_newest_transcripts_are_ingested_first(projects, db):
+    for name, modified in [("a_old", 1000), ("b_newest", 3000), ("c_middle", 2000)]:
+        path = projects / "-work-a" / f"{name}.jsonl"
+        write_lines(path, *version(name))
+        os.utime(path, (modified, modified))
+
+    ingest(projects, db, budget_seconds=0)
+    ingest(projects, db, budget_seconds=0)
+
+    assert [r[0] for r in db.execute("select uuid from events order by id")] == ["b_newest", "c_middle"]
