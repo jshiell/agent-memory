@@ -98,3 +98,10 @@ def test_tool_errors_come_back_as_readable_error_results(server):
 
     assert result.is_error
     assert "No session" in result.content[0].text
+
+
+def test_descriptions_explain_the_project_filter(server):
+    descriptions = {tool.name: tool.description for tool in list_tools(server)}
+
+    for name in ("sessions_list", "sessions_search"):
+        assert "The project filter takes the encoded folder name" in descriptions[name]

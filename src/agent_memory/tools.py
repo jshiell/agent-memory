@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 TITLE_PROMPT_CHARS = 120
+MAX_RESULTS = 200
+MAX_PROJECT_SUGGESTIONS = 5
 SNIPPET_TOKENS = 24
 READ_ONLY_ACTIONS = (
     sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE,
@@ -62,11 +64,30 @@ def _cap_cell(cell, max_chars: int):
     return cell[:max_chars] if isinstance(cell, str) else cell
 
 
+def _check_result_count(name: str, value: int) -> None:
+    if not 1 <= value <= MAX_RESULTS:
+        raise ValueError(f"{name} must be between 1 and {MAX_RESULTS}, not {value}.")
+
+
+def _check_project(conn, project: str | None) -> None:
+    if project is None or conn.execute("select 1 from files where project = ? limit 1", (project,)).fetchone():
+        return
+    folder = re.split(r"[/\\]", project.rstrip("/\\"))[-1]
+    similar = [name for name, in conn.execute(
+        "select distinct project from files where instr(lower(project), lower(?)) order by project limit ?",
+        (folder, MAX_PROJECT_SUGGESTIONS),
+    )]
+    hint = f"Did you mean: {', '.join(similar)}?" if similar else "sessions_list without a filter shows the names."
+    raise ValueError(f"No project {project!r} in the index. {hint}")
+
+
 def sessions_search(conn, query: str, project: str | None = None, limit: int = 20,
                     include_meta: bool = False) -> list[dict]:
     """Full-text search. Falls back to quoting each token when the query is not valid FTS syntax."""
     if not query.strip():
         raise ValueError("Empty search query: give at least one word to search for.")
+    _check_result_count("limit", limit)
+    _check_project(conn, project)
     try:
         return _search(conn, query, project, limit, include_meta)
     except sqlite3.OperationalError:
@@ -84,6 +105,9 @@ def sessions_read(conn, session_id: str, around: str | None = None, count: int =
 
     Events keep their order within a file even when timestamps are missing or out of order; time only
     merges the session's files. Events that vanished in a rewrite (offset < 0) count as a file of their own."""
+    _check_result_count("count", count)
+    if max_chars < 1:
+        raise ValueError(f"max_chars must be at least 1, not {max_chars}.")
     rows = conn.execute(
         """
         select e.uuid, e.role, e.timestamp, e.is_sidechain, e.is_meta, e.text
@@ -140,6 +164,8 @@ def _search(conn, match: str, project, limit, include_meta) -> list[dict]:
 
 
 def sessions_list(conn, project: str | None = None, limit: int = 20) -> list[dict]:
+    _check_result_count("limit", limit)
+    _check_project(conn, project)
     rows = conn.execute(
         """
         select f.project, f.session_id,

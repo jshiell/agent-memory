@@ -265,3 +265,42 @@ def test_title_prefers_a_prompt_from_the_main_file_over_an_earlier_subagent_prom
     ingest(projects, db)
 
     assert sessions_list(db)[0]["title"] == "human question"
+
+
+@pytest.mark.parametrize("value", [-1, 0, 201])
+def test_out_of_range_limits_are_rejected(projects, db, value):
+    _numbered_session(projects, db)
+
+    with pytest.raises(ValueError, match="limit must be between 1 and 200"):
+        sessions_list(db, limit=value)
+    with pytest.raises(ValueError, match="limit must be between 1 and 200"):
+        sessions_search(db, "text", limit=value)
+    with pytest.raises(ValueError, match="count must be between 1 and 200"):
+        sessions_read(db, "s1", count=value)
+
+
+def test_max_chars_below_one_is_rejected(projects, db):
+    _numbered_session(projects, db)
+
+    with pytest.raises(ValueError, match="max_chars must be at least 1"):
+        sessions_read(db, "s1", max_chars=0)
+
+
+@pytest.mark.parametrize("given", ["my_app", "MY_APP", "/Users/x/Projects/my_app", "/Users/x/Projects/my_app/"])
+def test_unknown_project_suggests_indexed_names(projects, db, given):
+    for project in ("-Users-x-Projects-my_app", "-Users-x-Projects-myxapp"):
+        write_lines(projects / project / "s1.jsonl", row("user", "u1", "hello"))
+    ingest(projects, db)
+
+    for call in (lambda: sessions_list(db, project=given), lambda: sessions_search(db, "hello", project=given)):
+        with pytest.raises(ValueError, match="No project") as error:
+            call()
+        assert "-Users-x-Projects-my_app" in str(error.value)
+        assert "myxapp" not in str(error.value)
+
+
+def test_unknown_project_without_a_match_points_to_sessions_list(projects, db):
+    _numbered_session(projects, db)
+
+    with pytest.raises(ValueError, match="sessions_list"):
+        sessions_list(db, project="nothing-like-it")
