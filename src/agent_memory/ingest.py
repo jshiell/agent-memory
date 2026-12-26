@@ -33,15 +33,14 @@ def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
     so every call makes progress and repeated calls converge. The newest files come first."""
     root = Path(root)
     deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
-    paths = _newest_first(root)
-    unreadable = 0
+    paths, unreadable = _newest_first(root)
     for index, path in enumerate(paths):
         project, session_id, is_sidechain = classify(path, root)
         try:
             worked = _ingest_file(conn, path, project, session_id, is_sidechain)
         except OSError as error:
             conn.rollback()
-            unreadable += not isinstance(error, FileNotFoundError)
+            unreadable += _still_exists(error)
             continue
         out_of_time = deadline is not None and time.monotonic() >= deadline
         if worked and out_of_time and index + 1 < len(paths):
@@ -49,14 +48,21 @@ def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
     return IngestResult(partial=False, unreadable_files=unreadable)
 
 
-def _newest_first(root: Path) -> list[Path]:
+def _newest_first(root: Path) -> tuple[list[Path], int]:
+    """Transcripts by modification time, and how many exist but could not be inspected."""
     modified = {}
+    unreadable = 0
     for path in root.rglob("*.jsonl"):
         try:
             modified[path] = path.stat().st_mtime
-        except FileNotFoundError:
-            pass  # deleted since it was listed
-    return sorted(modified, key=lambda path: (-modified[path], path))
+        except OSError as error:
+            unreadable += _still_exists(error)
+    return sorted(modified, key=lambda path: (-modified[path], path)), unreadable
+
+
+def _still_exists(error: OSError) -> bool:
+    """False for a file deleted since it was listed, which is normal and needs no report."""
+    return not isinstance(error, FileNotFoundError)
 
 
 def classify(path: Path, root: Path) -> tuple[str, str, bool]:

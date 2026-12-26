@@ -4,6 +4,7 @@ import threading
 
 import pytest
 
+from agent_memory import ingest as ingest_module
 from agent_memory.ingest import ingest
 from agent_memory.store import open_db
 from transcripts import ai_title_row, row, tool_result_row, tool_use_row, write_lines
@@ -198,15 +199,55 @@ def test_text_around_a_lone_surrogate_is_searchable(projects, db):
     assert hits(db, "after") == 1
 
 
-def test_file_that_vanishes_before_it_is_opened_is_skipped(projects, db):
+def test_file_that_vanishes_before_it_is_opened_is_skipped(projects, db, monkeypatch):
+    doomed = projects / "-work-a" / "s1.jsonl"
+    write_lines(doomed, row("user", "u1", "gone"))
     write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "still here"))
-    (projects / "-work-a" / "s1.jsonl").symlink_to(projects / "gone.jsonl")
+    real_listing = ingest_module._newest_first
+
+    def list_then_delete(root):
+        listing = real_listing(root)
+        doomed.unlink()
+        return listing
+
+    monkeypatch.setattr(ingest_module, "_newest_first", list_then_delete)
 
     result = ingest(projects, db)
 
     assert result.unreadable_files == 0
     assert db.in_transaction is False
     assert db.execute("select session_id from files").fetchall() == [("s2",)]
+    assert hits(db, "still") == 1
+
+
+def test_file_that_vanishes_while_listing_is_skipped(projects, db):
+    write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "still here"))
+    (projects / "-work-a" / "s1.jsonl").symlink_to(projects / "gone.jsonl")
+
+    assert ingest(projects, db).unreadable_files == 0
+    assert hits(db, "still") == 1
+
+
+def test_path_that_cannot_be_inspected_is_counted_and_the_rest_are_ingested(projects, db):
+    write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "still here"))
+    loop = projects / "-work-a" / "loop.jsonl"
+    loop.symlink_to(loop)
+
+    assert ingest(projects, db).unreadable_files == 1
+    assert hits(db, "still") == 1
+
+
+def test_files_in_a_folder_that_cannot_be_searched_are_counted(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "hidden"))
+    write_lines(projects / "-work-b" / "s2.jsonl", row("user", "u2", "still here"))
+    folder = projects / "-work-a"
+    folder.chmod(0o400)
+    try:
+        result = ingest(projects, db)
+    finally:
+        folder.chmod(0o700)
+
+    assert result.unreadable_files == 1
     assert hits(db, "still") == 1
 
 
