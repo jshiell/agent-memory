@@ -140,3 +140,7 @@ def keep_skipped_line(conn, file_id, offset, error: str, raw: bytes) -> None:
         "insert or ignore into skipped_lines(file_id, offset, error, raw) values (?,?,?,?)",
         (file_id, offset, storable(error), raw),
     )
+
+
+def count_skipped_lines(conn) -> int:
+    return conn.execute("select count(*) from skipped_lines").fetchone()[0]

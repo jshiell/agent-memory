@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agent_memory.ingest import ingest
 from agent_memory.server import build_server
-from agent_memory.store import open_db
+from agent_memory.store import count_skipped_lines, open_db
 
 
 def default_db_path() -> Path:
@@ -31,12 +31,17 @@ def main(argv: list[str] | None = None) -> None:
 def _ingest_everything() -> None:
     conn = open_db(default_db_path())
     try:
-        ingest(default_projects_root(), conn)
+        result = ingest(default_projects_root(), conn)
         sessions = conn.execute("select count(distinct project || '/' || session_id) from files").fetchone()[0]
         events = conn.execute("select count(*) from events").fetchone()[0]
+        skipped = count_skipped_lines(conn)
     finally:
         conn.close()
     print(f"Indexed {sessions} sessions, {events} events")
+    if skipped:
+        print(f"Skipped lines kept for later: {skipped}")
+    if result.unreadable_files:
+        print(f"Files that could not be read: {result.unreadable_files}")
 
 
 if __name__ == "__main__":

@@ -42,3 +42,23 @@ def test_server_mode_keeps_stdout_clean_for_the_protocol(tmp_path):
 
     assert result.stdout == b""
     assert result.returncode == 0
+
+
+def test_ingest_command_reports_skipped_lines_and_unreadable_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "index.db"))
+    project = tmp_path / ".claude" / "projects" / "-work-a"
+    write_lines(project / "s1.jsonl", row("user", "u1", "hello"))
+
+    main(["ingest"])
+    assert capsys.readouterr().out == "Indexed 1 sessions, 1 events\n"
+
+    write_lines(project / "s2.jsonl", '["user"]')
+    write_lines(project / "s3.jsonl", row("user", "u3", "locked"))
+    (project / "s3.jsonl").chmod(0)
+
+    main(["ingest"])
+
+    output = capsys.readouterr().out
+    assert "Skipped lines kept for later: 1" in output
+    assert "Files that could not be read: 1" in output
