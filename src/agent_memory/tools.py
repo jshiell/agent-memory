@@ -15,6 +15,10 @@ READ_ONLY_ACTIONS = (
 PROGRESS_STEP = 1000  # SQLite VM instructions between time-budget checks
 
 
+class NotInIndex(ValueError):
+    """What was asked for is not indexed, or not indexed yet."""
+
+
 def sessions_query(db_path, sql: str, max_rows: int = 200, max_cell_chars: int = 2000,
                    budget_seconds: float = 5.0) -> dict:
     """Run one read-only SQL statement on its own connection, bounded in time, rows and cell size."""
@@ -78,7 +82,7 @@ def _check_project(conn, project: str | None) -> None:
         (folder, MAX_PROJECT_SUGGESTIONS),
     )]
     hint = f"Did you mean: {', '.join(similar)}?" if similar else "sessions_list without a filter shows the names."
-    raise ValueError(f"No project {project!r} in the index. {hint}")
+    raise NotInIndex(f"No project {project!r} in the index. {hint}")
 
 
 def sessions_search(conn, query: str, project: str | None = None, limit: int = 20,
@@ -120,7 +124,7 @@ def sessions_read(conn, session_id: str, around: str | None = None, count: int =
         (session_id,),
     ).fetchall()
     if not rows:
-        raise ValueError(f"No session {session_id!r} in the index.")
+        raise NotInIndex(f"No session {session_id!r} in the index.")
     start = _window_start(rows, around, count)
     return [
         {"event_uuid": uuid, "role": role, "timestamp": timestamp,
@@ -135,7 +139,7 @@ def _window_start(rows, around: str | None, count: int) -> int:
         return 0
     position = next((i for i, row in enumerate(rows) if row[0] == around), None)
     if position is None:
-        raise ValueError(f"No event {around!r} in this session.")
+        raise NotInIndex(f"No event {around!r} in this session.")
     return max(0, min(position - count // 2, len(rows) - count))
 
 

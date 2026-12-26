@@ -1,4 +1,5 @@
 import asyncio
+import os
 
 import pytest
 from mcp import Client
@@ -105,3 +106,67 @@ def test_descriptions_explain_the_project_filter(server):
 
     for name in ("sessions_list", "sessions_search"):
         assert "The project filter takes the encoded folder name" in descriptions[name]
+
+
+CALLS = {
+    "sessions_list": {},
+    "sessions_search": {"query": "needle"},
+    "sessions_read": {"session_id": "s1"},
+    "sessions_query": {"sql": "select 1"},
+}
+every_tool = pytest.mark.parametrize("tool, arguments", CALLS.items(), ids=CALLS)
+
+
+def write_sessions(projects, *names):
+    """One transcript per name, the last name being the newest."""
+    for age, name in enumerate(reversed(names)):
+        path = projects / "-work-a" / f"{name}.jsonl"
+        write_lines(path, row("user", f"u-{name}", "needle"))
+        os.utime(path, (1000 - age, 1000 - age))
+
+
+@every_tool
+def test_complete_index_adds_no_warnings(server, projects, tool, arguments):
+    write_sessions(projects, "s1")
+
+    result = call(server, tool, **arguments).structured_content
+
+    assert result.keys().isdisjoint({"index_partial", "skipped_lines", "unreadable_files"})
+
+
+@every_tool
+def test_result_from_a_partial_index_says_so(projects, db_path, tool, arguments):
+    write_sessions(projects, "s2", "s1")
+    server = build_server(db_path, projects, ingest_budget_seconds=0)
+
+    assert call(server, tool, **arguments).structured_content["index_partial"] is True
+
+
+@every_tool
+def test_result_reports_skipped_lines_and_unreadable_files(server, projects, tool, arguments):
+    write_sessions(projects, "s1", "locked")
+    write_lines(projects / "-work-a" / "bad.jsonl", '["user"]')
+    (projects / "-work-a" / "locked.jsonl").chmod(0)
+
+    result = call(server, tool, **arguments).structured_content
+
+    assert result["skipped_lines"] == 1
+    assert result["unreadable_files"] == 1
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("sessions_read", {"session_id": "s1"}),
+    ("sessions_read", {"session_id": "s3", "around": "nope"}),
+    ("sessions_list", {"project": "nope"}),
+    ("sessions_search", {"query": "needle", "project": "nope"}),
+])
+def test_not_found_error_mentions_a_partial_index(projects, db_path, tool, arguments):
+    write_sessions(projects, "s1", "s2", "s3")
+    partial = call(build_server(db_path, projects, ingest_budget_seconds=0), tool, **arguments)
+
+    assert partial.is_error
+    assert "index is still catching up" in partial.content[0].text
+
+
+def test_not_found_error_from_a_complete_index_has_no_such_note(server):
+    assert "catching up" not in call(server, "sessions_read", session_id="nope").content[0].text
