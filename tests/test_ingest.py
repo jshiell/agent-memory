@@ -191,3 +191,28 @@ def test_text_around_a_lone_surrogate_is_searchable(projects, db):
 
     assert hits(db, "before") == 1
     assert hits(db, "after") == 1
+
+
+def test_file_that_vanishes_before_it_is_opened_is_skipped(projects, db):
+    write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "still here"))
+    (projects / "-work-a" / "s1.jsonl").symlink_to(projects / "gone.jsonl")
+
+    result = ingest(projects, db)
+
+    assert result.unreadable_files == 0
+    assert db.in_transaction is False
+    assert db.execute("select session_id from files").fetchall() == [("s2",)]
+    assert hits(db, "still") == 1
+
+
+def test_unreadable_file_is_counted_and_the_rest_are_ingested(projects, db):
+    locked = projects / "-work-a" / "s1.jsonl"
+    write_lines(locked, row("user", "u1", "secret"))
+    locked.chmod(0)
+    write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "readable"))
+
+    result = ingest(projects, db)
+
+    assert result.unreadable_files == 1
+    assert db.in_transaction is False
+    assert db.execute("select session_id from files").fetchall() == [("s2",)]

@@ -16,6 +16,7 @@ OWN_TOOL_PREFIX = "mcp__agent-memory__"
 @dataclass(frozen=True)
 class IngestResult:
     partial: bool  # True when the time budget ran out with files still to ingest
+    unreadable_files: int = 0  # files that exist but could not be read; retried on the next call
 
 
 def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
@@ -24,13 +25,19 @@ def ingest(root, conn, budget_seconds: float | None = None) -> IngestResult:
     root = Path(root)
     deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
     paths = sorted(root.rglob("*.jsonl"))
+    unreadable = 0
     for index, path in enumerate(paths):
         project, session_id, is_sidechain = classify(path, root)
-        worked = _ingest_file(conn, path, project, session_id, is_sidechain)
+        try:
+            worked = _ingest_file(conn, path, project, session_id, is_sidechain)
+        except OSError as error:
+            conn.rollback()
+            unreadable += not isinstance(error, FileNotFoundError)
+            continue
         out_of_time = deadline is not None and time.monotonic() >= deadline
         if worked and out_of_time and index + 1 < len(paths):
-            return IngestResult(partial=True)
-    return IngestResult(partial=False)
+            return IngestResult(partial=True, unreadable_files=unreadable)
+    return IngestResult(partial=False, unreadable_files=unreadable)
 
 
 def classify(path: Path, root: Path) -> tuple[str, str, bool]:
