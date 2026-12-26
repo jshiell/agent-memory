@@ -1,7 +1,9 @@
 import json
+import re
 from dataclasses import dataclass
 
 CONVERSATION_TYPES = ("user", "assistant")
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")  # half an emoji: valid in JSON, not storable as UTF-8
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,7 @@ def parse_event(row: dict) -> Event | None:
         is_sidechain=bool(row.get("isSidechain")),
         is_meta=bool(row.get("isMeta")),
         tool_name=_tool_name_of(content),
-        text=_text_of(content),
+        text=storable(_text_of(content)),
         tool_calls=tuple(
             (block.get("id", ""), block.get("name", ""))
             for block in _blocks(content)
@@ -54,8 +56,12 @@ def parse_event(row: dict) -> Event | None:
 
 def parse_title(row: dict) -> str | None:
     if row.get("type") == "ai-title":
-        return row.get("aiTitle") or None
+        return storable(row.get("aiTitle") or "") or None
     return None
+
+
+def storable(text: str) -> str:
+    return LONE_SURROGATE.sub("\ufffd", text)
 
 
 def _blocks(content) -> list[dict]:

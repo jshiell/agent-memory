@@ -182,3 +182,12 @@ def test_nested_subagent_file_belongs_to_the_parent_session_as_sidechain(project
 
     assert db.execute("select project, session_id, is_sidechain from files").fetchall() == [("-work-a", "s1", 1)]
     assert db.execute("select is_sidechain from events").fetchone() == (1,)
+
+
+def test_text_around_a_lone_surrogate_is_searchable(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "before \ud83d after"))
+
+    ingest(projects, db)
+
+    assert hits(db, "before") == 1
+    assert hits(db, "after") == 1

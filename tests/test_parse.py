@@ -1,4 +1,4 @@
-from agent_memory.parse import parse_event
+from agent_memory.parse import parse_event, parse_title
 
 
 def assistant_row(content, **extra):
@@ -96,3 +96,8 @@ def test_api_request_blob_is_ignored_even_with_user_role():
     }
 
     assert parse_event(row) is None
+
+
+def test_lone_surrogates_in_text_and_titles_are_replaced():
+    assert parse_event(user_row("before \ud83d after")).text == "before \ufffd after"
+    assert parse_title({"type": "ai-title", "aiTitle": "cut \ud83d off"}) == "cut \ufffd off"
