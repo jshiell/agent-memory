@@ -44,7 +44,10 @@ def migrate_v1_to_v2(conn, path: Path) -> None:
 def _convert_tool_calls(conn) -> None:
     rows = conn.execute("select id, tool_name, text from events where tool_name is not null").fetchall()
     for event_id, tool_name, text in rows:
-        converted = convert_tool_text(tool_name, text)
+        try:
+            converted = convert_tool_text(tool_name, text)
+        except RecursionError:  # nested too deeply to walk
+            converted = None
         if converted is not None:
             conn.execute("update events set text = ?, tool_input = ? where id = ?", (*converted, event_id))
     conn.execute("insert into events_fts(events_fts) values ('rebuild')")
@@ -72,6 +75,8 @@ def _parse_v1_call(line: str) -> tuple[str, dict] | None:
     if match is None:
         return None
     try:
-        return match[1], json.loads(match[2])
-    except (ValueError, RecursionError):
+        tool_input = json.loads(match[2])
+    except ValueError:
         return None
+    # Version 1 wrote json.dumps output; JSON formatted any other way is text that merely looks similar.
+    return (match[1], tool_input) if json.dumps(tool_input) == match[2] else None

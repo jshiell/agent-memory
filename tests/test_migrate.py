@@ -152,3 +152,22 @@ def test_concurrent_opens_migrate_once(v1_path):
     assert errors == []
     assert [path.name for path in v1_path.parent.glob("*.bak*")] == ["index.db.v1.bak"]
     assert text_of(open_db(v1_path), "a1") == "Write\ncontent: alpha\nbravo café"
+
+
+def test_very_deeply_nested_input_is_left_unchanged(v1_path):
+    nested = 'Bash {"a": ' + "[" * 1100 + "]" * 1100 + "}"
+    create_v1(v1_path, ("a1", "Bash", nested), ("a2", "Write", ESCAPED))
+
+    conn = open_db(v1_path)
+
+    assert text_of(conn, "a1") == nested
+    assert hits(conn, "bravo") == 1
+
+
+def test_text_that_only_resembles_a_stored_tool_call_is_kept(v1_path):
+    create_v1(v1_path, ("a1", "Bash", 'Bash {"command": "ls"}\nconfig {"a":   1}'))
+
+    conn = open_db(v1_path)
+
+    assert text_of(conn, "a1") == 'Bash\ncommand: ls\nconfig {"a":   1}'
+    assert len(json.loads(conn.execute("select tool_input from events").fetchone()[0])) == 1
