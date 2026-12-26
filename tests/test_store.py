@@ -1,11 +1,12 @@
 import sqlite3
 import stat
+import threading
 
 import pytest
 
 from agent_memory import store
 from agent_memory.parse import Event
-from agent_memory.store import SCHEMA_VERSION, add_file, insert_event, open_db
+from agent_memory.store import SCHEMA_VERSION, add_file, back_up, insert_event, open_db
 
 
 def make_event(uuid="u1", text="hello world", **overrides):
@@ -108,3 +109,39 @@ def test_database_from_a_newer_version_is_refused_and_its_connection_closed(tmp_
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         opened[0].execute("select 1")
+
+
+def test_backup_is_private_and_holds_the_same_data(tmp_path):
+    path = tmp_path / "index.db"
+    conn = open_db(path)
+    insert_event(conn, add_file(conn, "/p/a.jsonl", project="p", session_id="s1"), 0, make_event())
+    conn.commit()
+
+    backup = back_up(path, version=1)
+
+    assert backup == tmp_path / "index.db.v1.bak"
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert sqlite3.connect(backup).execute("select uuid from events").fetchall() == [("u1",)]
+
+
+def test_backup_never_overwrites_an_earlier_one(tmp_path):
+    path = tmp_path / "index.db"
+    open_db(path).close()
+    (tmp_path / "index.db.v1.bak").write_text("precious")
+
+    assert back_up(path, version=1) == tmp_path / "index.db.v1.bak.2"
+    assert back_up(path, version=1) == tmp_path / "index.db.v1.bak.3"
+    assert (tmp_path / "index.db.v1.bak").read_text() == "precious"
+
+
+def test_backup_completes_while_another_connection_holds_the_write_lock(tmp_path):
+    path = tmp_path / "index.db"
+    writer = open_db(path)
+    writer.execute("begin immediate")
+    backups = []
+
+    thread = threading.Thread(target=lambda: backups.append(back_up(path, version=1)), daemon=True)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert backups == [tmp_path / "index.db.v1.bak"]
