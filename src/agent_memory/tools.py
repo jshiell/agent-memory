@@ -29,16 +29,18 @@ def sessions_query(db_path, sql: str, max_rows: int = 200, max_cell_chars: int =
         cursor = conn.execute(sql)
         columns = [column[0] for column in cursor.description or []]
         fetched = cursor.fetchmany(max_rows + 1)
-    except sqlite3.ProgrammingError as error:
-        raise ValueError("Give one statement at a time.") from error
     except sqlite3.DatabaseError as error:
         raise ValueError(_query_error(error)) from error
     finally:
         conn.close()
+    rows = fetched[:max_rows]
     return {
         "columns": columns,
-        "rows": [[_cap_cell(cell, max_cell_chars) for cell in record] for record in fetched[:max_rows]],
+        "rows": [[_cap_cell(cell, max_cell_chars) for cell in record] for record in rows],
         "truncated": len(fetched) > max_rows,
+        "cells_truncated": any(
+            isinstance(cell, str) and len(cell) > max_cell_chars for record in rows for cell in record
+        ),
     }
 
 
@@ -57,6 +59,8 @@ def _authorize_read_only(action, arg1, *_) -> int:
 
 def _query_error(error: sqlite3.DatabaseError) -> str:
     message = str(error)
+    if "one statement" in message:
+        return "Give one statement at a time."
     if "interrupted" in message:
         return "Query exceeded its time budget and was stopped."
     if "not authorized" in message or "readonly" in message:
@@ -65,6 +69,8 @@ def _query_error(error: sqlite3.DatabaseError) -> str:
 
 
 def _cap_cell(cell, max_chars: int):
+    if isinstance(cell, bytes):
+        return f"<binary, {len(cell)} bytes>"
     return cell[:max_chars] if isinstance(cell, str) else cell
 
 

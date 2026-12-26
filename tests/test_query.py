@@ -76,3 +76,23 @@ def test_query_stops_a_runaway_recursive_statement(indexed):
 def test_query_reports_sql_errors_readably(indexed):
     with pytest.raises(ValueError, match="no such table"):
         sessions_query(indexed, "select * from nope")
+
+
+def test_binary_cells_are_described_not_returned(indexed):
+    assert sessions_query(indexed, "select x'ff00', cast('abc' as blob)")["rows"] == [
+        ["<binary, 2 bytes>", "<binary, 3 bytes>"]
+    ]
+
+
+def test_query_flags_shortened_cells(indexed):
+    sql = "select text from events where uuid = 'u1'"
+
+    assert sessions_query(indexed, sql, max_cell_chars=5)["cells_truncated"] is True
+    assert sessions_query(indexed, sql)["cells_truncated"] is False
+
+
+def test_query_with_a_placeholder_reports_the_real_problem(indexed):
+    with pytest.raises(ValueError, match="binding") as error:
+        sessions_query(indexed, "select ?")
+
+    assert "one statement" not in str(error.value)

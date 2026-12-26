@@ -170,3 +170,7 @@ def test_not_found_error_mentions_a_partial_index(projects, db_path, tool, argum
 
 def test_not_found_error_from_a_complete_index_has_no_such_note(server):
     assert "catching up" not in call(server, "sessions_read", session_id="nope").content[0].text
+
+
+def test_binary_cell_does_not_break_the_query_tool(server):
+    assert call(server, "sessions_query", sql="select x'ff'").structured_content["rows"] == [["<binary, 1 bytes>"]]
