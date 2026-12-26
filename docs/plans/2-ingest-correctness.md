@@ -135,7 +135,18 @@ To undo: quit all sessions, check out the previous commit, remove `index.db`, `i
 
 ## Deviations
 
-- Cycle 5: the backup is taken after converting but before committing, not before converting. The second connection still sees version 1 until the commit. In the planned order, a migration that kept failing would leave another 32 MB backup on every tool call.
-- Cycle 5: the migration lives in a new `migrate.py` with its tests in `tests/test_migrate.py`, and the cycle 4 backup helper moved from `store.py` to `backup.py` to avoid an import cycle. The version 1 schema is frozen in `tests/schema_v1.sql`.
-- Cycle 5: `test_tool_use_block_becomes_name_and_input_json` was also renamed, to `test_tool_use_block_becomes_name_and_labelled_input`.
-- Cycle 11: events before the first timestamp in a file sort by the earliest timestamp in that file, not the first one. SQLite has no simple "first non-null" window function, and order within the file is the same either way.
+- Cycle 5 (2d5fd34): the backup is taken after converting but before committing, not before converting. The second connection still sees version 1 until the commit. In the planned order, a migration that kept failing would leave another 32 MB backup on every tool call. A failure of the commit itself (such as a full disk) can still leave one per attempt.
+- Cycle 5 (2d5fd34): the migration lives in a new `migrate.py` with its tests in `tests/test_migrate.py`, and the cycle 4 backup helper moved from `store.py` to `backup.py` to avoid an import cycle. The version 1 schema is frozen in `tests/schema_v1.sql`.
+- Cycle 5 (2d5fd34): `test_tool_use_block_becomes_name_and_input_json` was also renamed, to `test_tool_use_block_becomes_name_and_labelled_input`.
+- Cycle 11 (2cec9bb): events before the first timestamp in a file sort by the earliest timestamp in that file, not the first one. SQLite has no simple "first non-null" window function, and order within the file is the same either way.
+- Cycle 8 (a1a8971): `test_file_truncated_below_stored_offset_is_reingested` was also renamed, adding `_and_keeps_its_history`.
+- After the audit (469e0ef): cycle 10's file listing stopped on any `stat` error other than a missing file; such paths are now counted as unreadable.
+- After the audit (6e99971): the migration leaves a row unchanged when its input is nested too deeply, and converts only JSON formatted exactly as version 1 wrote it.
+- After the audit: the `sessions_query` description also lists `skipped_lines`, and guard tests cover searching fresh tool inputs and titles after a rewrite.
+
+## Known limitations (accepted for now, from the audit)
+
+- A transcript overwritten in place, at the same length, between being read and fingerprinted can miss its new events. The window is tiny.
+- A bad line that moves when its file is rewritten is recorded in `skipped_lines` twice.
+- Project suggestions miss real paths containing `.` or `_` when Claude Code encodes those characters differently.
+- A folder with no permissions at all is skipped without being counted.

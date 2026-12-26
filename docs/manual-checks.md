@@ -20,4 +20,4 @@ Expected:
 - Step 4 prints at least the counts from step 1, and `index.db.v1.bak` appears beside the index.
 - Step 5 finds the tool call.
 
-To undo: quit all sessions, check out the previous commit, remove `index.db`, `index.db-wal` and `index.db-shm`, then copy `index.db.v1.bak` to `index.db`.
+To undo: quit all sessions, check out the previous commit, remove `index.db`, `index.db-wal` and `index.db-shm`, then copy `index.db.v1.bak` to `index.db`. Events indexed since the upgrade come back only if their transcripts still exist.

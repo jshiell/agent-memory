@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from agent_memory.ingest import ingest
@@ -304,3 +306,23 @@ def test_unknown_project_without_a_match_points_to_sessions_list(projects, db):
 
     with pytest.raises(ValueError, match="sessions_list"):
         sessions_list(db, project="nothing-like-it")
+
+
+def test_words_on_later_lines_of_a_tool_input_are_found(projects, db):
+    block = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"content": "alpha\nbravo\tcharlie café"}}
+    line = json.dumps({"type": "assistant", "uuid": "a1", "message": {"content": [block]}})
+    write_lines(projects / "-work-a" / "s1.jsonl", line)
+    ingest(projects, db)
+
+    for word in ("bravo", "charlie", "café"):
+        assert [hit["event_uuid"] for hit in sessions_search(db, word)] == ["a1"]
+
+
+def test_title_prefers_a_current_prompt_over_one_that_vanished(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "u1", "old question"), row("user", "u2", "another"))
+    ingest(projects, db)
+    write_lines(path, row("user", "u3", "new question"))
+    ingest(projects, db)
+
+    assert sessions_list(db)[0]["title"] == "new question"

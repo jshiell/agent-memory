@@ -36,7 +36,7 @@ An unknown name returns an error with suggestions.
 
 Results carry these keys only when they apply:
 
-- `index_partial`: ingest ran out of time, so some transcripts are missing or behind. Newest files go first; call again to continue.
+- `index_partial`: ingest ran out of time, so some transcripts may be missing or behind. Newest files go first; call again to continue.
 - `skipped_lines`: how many transcript lines could not be stored. The originals are kept in the `skipped_lines` table.
 - `unreadable_files`: transcripts that exist but could not be opened. They are retried on every call.
 
