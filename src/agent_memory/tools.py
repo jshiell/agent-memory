@@ -80,13 +80,18 @@ def sessions_search(conn, query: str, project: str | None = None, limit: int = 2
 
 def sessions_read(conn, session_id: str, around: str | None = None, count: int = 20,
                   max_chars: int = 2000) -> list[dict]:
-    """A window of `count` events in time order: from the session start, or centred on event `around`."""
+    """A window of `count` events in time order: from the session start, or centred on event `around`.
+
+    Events keep their order within a file even when timestamps are missing or out of order; time only
+    merges the session's files. Events that vanished in a rewrite (offset < 0) count as a file of their own."""
     rows = conn.execute(
         """
         select e.uuid, e.role, e.timestamp, e.is_sidechain, e.is_meta, e.text
         from events e join files f on f.id = e.file_id
         where f.session_id = ?
-        order by e.timestamp, e.file_id, e.offset
+        window source as (partition by e.file_id, e.offset < 0)
+        order by coalesce(max(e.timestamp) over (source order by e.offset), min(e.timestamp) over source),
+                 f.is_sidechain, e.file_id, e.offset
         """,
         (session_id,),
     ).fetchall()

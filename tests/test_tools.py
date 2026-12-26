@@ -196,3 +196,49 @@ def test_search_with_an_unusable_query_raises_a_readable_error(projects, db):
 
     with pytest.raises(ValueError, match="search query"):
         sessions_search(db, "   ")
+
+
+def _read_order(db):
+    return [event["event_uuid"] for event in sessions_read(db, "s1")]
+
+
+def at(second):
+    return f"2026-03-01T00:00:{second:02d}Z"
+
+
+def test_read_keeps_file_order_when_timestamps_are_missing_or_out_of_order(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        row("user", "m1", timestamp=at(1)),
+        row("user", "m2", timestamp=at(5)),
+        row("user", "m3", timestamp=at(4)),
+        row("user", "m4", timestamp=None),
+        row("user", "m5", timestamp=at(9)),
+    )
+    write_lines(
+        projects / "-work-a" / "s1" / "subagents" / "agent-1.jsonl",
+        row("assistant", "s1", timestamp=None),
+        row("assistant", "s2", timestamp=at(7)),
+    )
+    ingest(projects, db)
+
+    assert _read_order(db) == ["m1", "m2", "m3", "m4", "s1", "s2", "m5"]
+
+
+def test_read_puts_the_main_file_first_when_timestamps_tie(projects, db):
+    write_lines(projects / "-work-a" / "s1" / "subagents" / "agent-1.jsonl", row("assistant", "sub", timestamp=at(1)))
+    ingest(projects, db)
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "main", timestamp=at(1)))
+    ingest(projects, db)
+
+    assert _read_order(db) == ["main", "sub"]
+
+
+def test_read_places_vanished_events_by_time_without_moving_current_ones(projects, db):
+    path = projects / "-work-a" / "s1.jsonl"
+    write_lines(path, row("user", "a", timestamp=at(1)), row("user", "gone", timestamp=at(8)))
+    ingest(projects, db)
+    write_lines(path, row("user", "a", timestamp=at(1)), row("user", "b", timestamp=at(3)), row("user", "c", timestamp=at(9)))
+    ingest(projects, db)
+
+    assert _read_order(db) == ["a", "b", "gone", "c"]
