@@ -6,10 +6,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_memory.parse import parse_event, parse_title
-from agent_memory.store import add_file, insert_event, keep_skipped_line, set_events_aside, set_title
+from agent_memory.parse import parse_custom_title, parse_event, parse_title
+from agent_memory.store import (
+    add_file, insert_event, keep_skipped_line, set_custom_title, set_events_aside, set_title,
+)
 
-INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"')
+INTERESTING_MARKERS = (b'"user"', b'"assistant"', b'"ai-title"', b'"custom-title"')
 FINGERPRINT_BYTES = 4096
 OWN_TOOL_PREFIX = "mcp__agent-memory__"
 # What a line of unexpected shape can raise. Other SQLite errors (locked, disk full) are not the
@@ -133,9 +135,12 @@ def _ingest_line(conn, file_id, offset, raw: bytes) -> None:
 def _store_line(conn, file_id, offset, raw: bytes) -> None:
     data = json.loads(raw)
     title = parse_title(data)
+    custom_title = parse_custom_title(data)
     event = parse_event(data)
     if title is not None:
         set_title(conn, file_id, title)
+    if custom_title is not None:
+        set_custom_title(conn, file_id, custom_title)
     if event is None or _is_own_tool_traffic(conn, event):
         return
     insert_event(conn, file_id, offset, event)

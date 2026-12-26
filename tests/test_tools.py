@@ -2,7 +2,7 @@ import pytest
 
 from agent_memory.ingest import ingest
 from agent_memory.tools import sessions_list, sessions_read, sessions_search
-from transcripts import ai_title_row, row, tool_result_row, tool_use_row, write_lines
+from transcripts import ai_title_row, custom_title_row, row, tool_result_row, tool_use_row, write_lines
 
 
 def test_sessions_are_listed_newest_first_with_counts_and_times(projects, db):
@@ -242,3 +242,26 @@ def test_read_places_vanished_events_by_time_without_moving_current_ones(project
     ingest(projects, db)
 
     assert _read_order(db) == ["a", "b", "gone", "c"]
+
+
+def test_title_chosen_by_the_user_wins_over_a_later_ai_title(projects, db):
+    write_lines(
+        projects / "-work-a" / "s1.jsonl",
+        row("user", "u1", "raw prompt"),
+        custom_title_row("My title"),
+        ai_title_row("Generated title"),
+    )
+    ingest(projects, db)
+
+    assert sessions_list(db)[0]["title"] == "My title"
+
+
+def test_title_prefers_a_prompt_from_the_main_file_over_an_earlier_subagent_prompt(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "human question", timestamp=at(9)))
+    write_lines(
+        projects / "-work-a" / "s1" / "subagents" / "agent-1.jsonl",
+        row("user", "p1", "subagent instructions", timestamp=at(1)),
+    )
+    ingest(projects, db)
+
+    assert sessions_list(db)[0]["title"] == "human question"

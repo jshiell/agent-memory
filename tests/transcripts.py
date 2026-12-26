@@ -33,3 +33,7 @@ def ai_title_row(title):
 def write_lines(path, *lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(line + "\n" for line in lines))
+
+
+def custom_title_row(title):
+    return json.dumps({"type": "custom-title", "customTitle": title, "sessionId": "x"})

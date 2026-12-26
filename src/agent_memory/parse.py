@@ -59,6 +59,12 @@ def parse_title(row: dict) -> str | None:
     return None
 
 
+def parse_custom_title(row: dict) -> str | None:
+    if row.get("type") == "custom-title":
+        return storable(row.get("customTitle") or "") or None
+    return None
+
+
 def storable(text: str) -> str:
     return LONE_SURROGATE.sub("\ufffd", text)
 

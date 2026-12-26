@@ -141,6 +141,10 @@ def set_title(conn, file_id, title: str) -> None:
     conn.execute("update files set title = ? where id = ?", (title, file_id))
 
 
+def set_custom_title(conn, file_id, title: str) -> None:
+    conn.execute("update files set custom_title = ? where id = ?", (title, file_id))
+
+
 def keep_skipped_line(conn, file_id, offset, error: str, raw: bytes) -> None:
     """Keep a line that could not be stored; its transcript may be deleted before a fix arrives."""
     conn.execute(
