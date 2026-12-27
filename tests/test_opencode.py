@@ -364,3 +364,26 @@ def test_two_servers_can_ingest_a_changing_session(opencode, db_path):
             server.result(timeout=30)
 
     assert stored_texts(open_db(db_path)) == ["version 39", *(f"answer {number}" for number in range(1, 40))]
+
+
+def test_subagents_belong_to_the_topmost_session(opencode, db):
+    opencode.session("ses_1", directory="/work/a", title="Main title")
+    opencode.user("msg_1", "main question", session_id="ses_1")
+    opencode.session("ses_2", directory="/work/a/sub", title="Subagent title", parent="ses_1")
+    opencode.user("msg_2", "subagent question", session_id="ses_2")
+    opencode.session("ses_3", directory="/work/a/sub", title="Nested title", parent="ses_2")
+    opencode.user("msg_3", "nested question", session_id="ses_3")
+
+    ingest_opencode(opencode.path, db)
+
+    assert [(s["project"], s["session_id"], s["title"], s["event_count"]) for s in sessions_list(db)] == [
+        ("-work-a", "ses_1", "Main title", 3),
+    ]
+    assert {(e["text"], e["is_sidechain"]) for e in sessions_read(db, "ses_1")} == {
+        ("main question", False), ("subagent question", True), ("nested question", True),
+    }
+
+    opencode.conn.execute("update session_v2 set directory = '/work/moved' where id = 'ses_1'")
+    ingest_opencode(opencode.path, db)
+
+    assert [(s["project"], s["event_count"]) for s in sessions_list(db)] == [("-work-moved", 3)]

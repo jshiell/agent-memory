@@ -27,10 +27,12 @@ OWN_TOOL_PREFIXES = ("agent-memory_", "agent-memory.")
 class Session:
     id: str
     path: str  # its row in `files`
-    project: str
+    top_id: str  # the session the user started: this one, or for a subagent its topmost ancestor
+    project: str  # of the topmost session
     cwd: str
     title: str | None
     state: int  # grows with every change to the session's content
+    is_sidechain: bool
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,7 @@ class Message:
     id: str
     type: str
     created: int
-    cwd: str
+    session: Session
 
 
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
@@ -56,26 +58,37 @@ def ingest_opencode(database, conn, budget_seconds: float | None = None) -> Inge
 
 
 def _read_session(source, database: Path, session_id: str) -> Session:
-    directory, title, last_change = source.execute(
+    parent_id, directory, title, last_change = source.execute(
         """
-        select directory, title, max(
+        select parent_id, directory, title, max(
             coalesce((select seq from event_sequence where aggregate_id = session_v2.id), -1),
             coalesce((select max(seq) from session_message where session_id = session_v2.id), -1)
         ) from session_v2 where id = ?
         """,
         (session_id,),
     ).fetchone()
+    top_id, top_directory = _topmost(source, session_id, parent_id, directory)
     return Session(
-        id=session_id, path=f"{database}#{session_id}", project=_project_of(directory), cwd=directory,
-        title=title or None, state=last_change + FIRST_STATE,
+        id=session_id, path=f"{database}#{session_id}", top_id=top_id, project=_project_of(top_directory),
+        cwd=directory, title=title or None, state=last_change + FIRST_STATE, is_sidechain=parent_id is not None,
     )
+
+
+def _topmost(source, session_id: str, parent_id: str | None, directory: str) -> tuple[str, str]:
+    """The id and directory of the session the user started, which a subagent's events belong to."""
+    while parent_id:
+        session_id = parent_id
+        parent_id, directory = source.execute(
+            "select parent_id, directory from session_v2 where id = ?", (session_id,)
+        ).fetchone()
+    return session_id, directory
 
 
 def _is_pending(conn, session: Session) -> bool:
     stored = conn.execute(
         "select project, session_id, title, ingested_to from files where path = ?", (session.path,)
     ).fetchone()
-    return stored != (session.project, session.id, session.title, session.state)
+    return stored != (session.project, session.top_id, session.title, session.state)
 
 
 def _ingest_session(source, conn, database: Path, session_id: str) -> None:
@@ -90,11 +103,11 @@ def _ingest_session(source, conn, database: Path, session_id: str) -> None:
 
 
 def _store_session(conn, session: Session, events) -> None:
-    file_id = add_file(conn, session.path, session.project, session.id, source=SOURCE)
+    file_id = add_file(conn, session.path, session.project, session.top_id, session.is_sidechain, SOURCE)
     store_differences(conn, file_id, events)
     conn.execute(
         "update files set project = ?, session_id = ?, title = ?, ingested_to = ? where id = ?",
-        (session.project, session.id, session.title, session.state, file_id),
+        (session.project, session.top_id, session.title, session.state, file_id),
     )
 
 
@@ -109,7 +122,7 @@ def _events_in(source, session: Session) -> list[tuple[int, Event]]:
         data = json.loads(raw)
         if message_type == "assistant":
             data["content"] = parts.get(message_id, []) + data.get("content", [])
-        message = Message(message_id, message_type, created, session.cwd)
+        message = Message(message_id, message_type, created, session)
         events += [(seq * PLACES_PER_MESSAGE + place, event) for place, event in _events_of(message, data)]
     return events
 
@@ -206,8 +219,9 @@ def _result(message: Message, call_uuid: str, text: str, time: dict) -> Event:
 def _event(message: Message, uuid: str, role: str, text: str, created: int | None = None, **fields) -> Event:
     return Event(
         uuid=uuid, parent_uuid=None, message_id=message.id, role=role,
-        timestamp=_timestamp(message.created if created is None else created), cwd=message.cwd,
-        git_branch=None, is_sidechain=False, text=storable(text), **{"is_meta": False, "tool_name": None, **fields},
+        timestamp=_timestamp(message.created if created is None else created), cwd=message.session.cwd,
+        git_branch=None, is_sidechain=message.session.is_sidechain, text=storable(text),
+        **{"is_meta": False, "tool_name": None, **fields},
     )
 
 
