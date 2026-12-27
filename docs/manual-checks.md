@@ -62,7 +62,7 @@ Steps:
 
 1. Add the server to OpenCode as the README describes.
 2. In OpenCode, start a session that runs a tool, runs a shell command and starts a subagent. Ask something with a made-up word in it, such as `zanzibarquux`.
-3. Send another message with a second made-up word, then revert it and send something else.
+3. Send another message with a second made-up word. From Claude Code, use `sessions_search` for that word, so that it is indexed. Then revert the message in OpenCode and send something else.
 4. In OpenCode, ask it to use `sessions_search` for the first word. Then ask it to search again.
 5. From Claude Code, use `sessions_search` for both words, and `sessions_list`.
 

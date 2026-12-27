@@ -179,3 +179,4 @@ No test contains the words "Claude Code" from the `sessions_list` description.
 - **After cycle 20 (3d82192):** an extra commit passes tool names through `storable`, since half an emoji in one stopped the ingest.
 - **Cycle 22 (6c2240c):** also counts a folder that may not be read as unreadable, instead of treating OpenCode as not installed.
 - **Cycle 25 (31a55b4):** also tests a real server process started from the command line.
+- **After cycle 27 (c06c519, 37c92b4, 483f1cb):** extra commits from the audit. An impossible time that raised `OSError` stopped the ingest; a malformed assistant message hid its good parts; and tests now guard the read-only open, the tables read, the single snapshot, the resolved path, and a change without a sequence row.
