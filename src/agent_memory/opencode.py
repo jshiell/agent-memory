@@ -50,15 +50,16 @@ def ingest_opencode(database, conn, budget_seconds: float | None = None) -> Inge
     source.text_factory = lambda raw: raw.decode(errors="replace")  # one bad byte must not fail the whole read
     try:
         for session_id, in source.execute("select id from session_v2").fetchall():
-            if _is_pending(conn, _read_session(source, database, session_id)):
+            if _is_pending(conn, _read_session(source, conn, database, session_id)):
                 _ingest_session(source, conn, database, session_id)
     finally:
         source.close()
     return IngestResult(partial=False)
 
 
-def _read_session(source, database: Path, session_id: str) -> Session:
-    parent_id, directory, title, last_change = source.execute(
+def _read_session(source, conn, database: Path, session_id: str) -> Session | None:
+    """The session as it is now; None when OpenCode has deleted it."""
+    row = source.execute(
         """
         select parent_id, directory, title, max(
             coalesce((select seq from event_sequence where aggregate_id = session_v2.id), -1),
@@ -67,24 +68,35 @@ def _read_session(source, database: Path, session_id: str) -> Session:
         """,
         (session_id,),
     ).fetchone()
-    top_id, top_directory = _topmost(source, session_id, parent_id, directory)
+    if row is None:
+        return None
+    parent_id, directory, title, last_change = row
+    path = f"{database}#{session_id}"
+    top_id, project = _topmost(source, conn, path, session_id, parent_id, directory)
     return Session(
-        id=session_id, path=f"{database}#{session_id}", top_id=top_id, project=_project_of(top_directory),
+        id=session_id, path=path, top_id=top_id, project=project,
         cwd=directory, title=title or None, state=last_change + FIRST_STATE, is_sidechain=parent_id is not None,
     )
 
 
-def _topmost(source, session_id: str, parent_id: str | None, directory: str) -> tuple[str, str]:
-    """The id and directory of the session the user started, which a subagent's events belong to."""
-    while parent_id:
+def _topmost(source, conn, path: str, session_id: str, parent_id: str | None, directory: str) -> tuple[str, str]:
+    """The id and project of the session the user started, which a subagent's events belong to.
+    OpenCode deletes a parent before its subagents. One already indexed then stays where it is."""
+    seen = {session_id}
+    while parent_id and parent_id not in seen:
+        seen.add(parent_id)
         session_id = parent_id
-        parent_id, directory = source.execute(
-            "select parent_id, directory from session_v2 where id = ?", (session_id,)
-        ).fetchone()
-    return session_id, directory
+        parent = source.execute("select parent_id, directory from session_v2 where id = ?", (session_id,)).fetchone()
+        if parent is None:
+            stored = conn.execute("select session_id, project from files where path = ?", (path,)).fetchone()
+            return stored or (session_id, _project_of(directory))
+        parent_id, directory = parent
+    return session_id, _project_of(directory)
 
 
-def _is_pending(conn, session: Session) -> bool:
+def _is_pending(conn, session: Session | None) -> bool:
+    if session is None:
+        return False
     stored = conn.execute(
         "select project, session_id, title, ingested_to from files where path = ?", (session.path,)
     ).fetchone()
@@ -95,7 +107,7 @@ def _ingest_session(source, conn, database: Path, session_id: str) -> None:
     """Take the index's lock before reading, so a slow server cannot store older content over newer."""
     conn.execute("begin immediate")
     source.execute("begin")
-    session = _read_session(source, database, session_id)
+    session = _read_session(source, conn, database, session_id)
     if _is_pending(conn, session):
         _store_session(conn, session, _events_in(source, session))
     source.rollback()

@@ -387,3 +387,47 @@ def test_subagents_belong_to_the_topmost_session(opencode, db):
     ingest_opencode(opencode.path, db)
 
     assert [(s["project"], s["event_count"]) for s in sessions_list(db)] == [("-work-moved", 3)]
+
+
+def test_a_known_subagent_keeps_its_place_when_its_parent_is_deleted(opencode, db):
+    opencode.session("ses_1", directory="/work/a")
+    opencode.session("ses_2", directory="/work/a", parent="ses_1")
+    opencode.session("ses_3", directory="/work/a/sub", parent="ses_2")
+    opencode.user("msg_1", "first", session_id="ses_3")
+    ingest_opencode(opencode.path, db)
+
+    opencode.conn.execute("delete from session_v2 where id in ('ses_1', 'ses_2')")
+    opencode.user("msg_2", "second", session_id="ses_3")
+    ingest_opencode(opencode.path, db)
+
+    assert [(s["project"], s["session_id"], s["event_count"]) for s in sessions_list(db)] == [("-work-a", "ses_1", 2)]
+
+
+def test_a_new_subagent_without_its_parent_goes_to_the_last_known_ancestor(opencode, db):
+    opencode.session("ses_3", directory="/work/a/sub", parent="ses_2")
+    opencode.user("msg_1", "hello", session_id="ses_3")
+
+    ingest_opencode(opencode.path, db)
+
+    assert [(s["project"], s["session_id"]) for s in sessions_list(db)] == [("-work-a-sub", "ses_2")]
+
+
+def test_sessions_that_are_each_others_parent_do_not_hang(opencode, db):
+    opencode.session("ses_1", parent="ses_2")
+    opencode.session("ses_2", parent="ses_1")
+    opencode.user("msg_1", "hello", session_id="ses_1")
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["hello"]
+
+
+def test_a_session_deleted_while_waiting_for_the_lock_is_passed_over(opencode, db):
+    opencode.session("ses_1")
+    opencode.session("ses_2")
+    opencode.user("msg_1", "still here", session_id="ses_2")
+    before_write_lock(db, lambda: opencode.conn.execute("delete from session_v2 where id = 'ses_1'"))
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["still here"]
