@@ -54,7 +54,7 @@ def build_server(db_path, projects_root, ingest_budget_seconds: float = INGEST_B
         finally:
             conn.close()
 
-    @server.tool(description=f"List past Claude Code sessions, newest first, with title, project, "
+    @server.tool(description=f"List past Claude Code and OpenCode sessions, newest first, with source, title, project, "
                              f"time range and event count. {PROJECT_NOTE} {OLD_DATA_NOTE}")
     @_readable_errors
     def sessions_list(project: str | None = None, limit: int = 20) -> dict[str, Any]:

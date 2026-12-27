@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from mcp import Client, StdioServerParameters, stdio_client
+from mcp import Client, StdioServerParameters
 
 from agent_memory.cli import default_opencode_db, main
 from opencode_db import FakeOpenCode
@@ -121,7 +121,7 @@ def test_the_server_started_from_the_command_line_covers_opencode(tmp_path, monk
     )
 
     async def list_sessions():
-        async with Client(stdio_client(server)) as client:
+        async with Client(server) as client:
             return await client.call_tool("sessions_list", {})
 
     sessions = asyncio.run(list_sessions()).structured_content["result"]

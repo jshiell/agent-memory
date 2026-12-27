@@ -220,3 +220,9 @@ def test_unreadable_files_of_both_tools_are_added_up(projects, db_path, tmp_path
     server = build_server(db_path, projects, opencode_db=broken)
 
     assert call(server, "sessions_list").structured_content == {"result": [], "unreadable_files": 2}
+
+
+def test_list_description_names_both_tools(server):
+    description = next(t for t in list_tools(server) if t.name == "sessions_list").description
+
+    assert "Claude Code" in description and "OpenCode" in description
