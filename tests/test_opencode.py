@@ -31,3 +31,25 @@ def test_user_and_assistant_text_is_indexed_as_a_session(opencode, db):
         ("msg_2:1", "assistant", "2026-12-23T04:26:42.000Z", "first part"),
         ("msg_2:3", "assistant", "2026-12-23T04:26:42.000Z", "second part"),
     ]
+
+
+def test_separately_stored_parts_come_before_content_still_in_the_message(opencode, db):
+    opencode.session()
+    opencode.assistant("msg_1", text("still inline"))
+    opencode.part("msg_1", 1, text("part one"))
+    opencode.part("msg_1", 0, text("part zero"))
+    opencode.assistant("msg_2", text("next message"))
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["part zero", "part one", "still inline", "next message"]
+
+
+def test_a_database_from_before_the_part_table_is_indexed(opencode, db):
+    opencode.conn.execute("drop table session_part")
+    opencode.session()
+    opencode.assistant("msg_1", text("inline"))
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["inline"]

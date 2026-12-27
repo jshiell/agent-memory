@@ -34,14 +34,34 @@ def _ingest_session(source, conn, database, session_id, directory, title) -> Non
     file_id = add_file(conn, f"{database}#{session_id}", _project_of(directory), session_id, source=SOURCE)
     if title:
         set_title(conn, file_id, storable(title))
+    parts = _parts_by_message(source, session_id)
     for message_id, message_type, seq, created, raw in source.execute(
         "select id, type, seq, time_created, data from session_message where session_id = ? order by seq",
         (session_id,),
     ):
-        for position, event in _events_of(message_id, message_type, created, json.loads(raw), directory):
+        data = json.loads(raw)
+        if message_type == "assistant":
+            data["content"] = parts.get(message_id, []) + data.get("content", [])
+        for position, event in _events_of(message_id, message_type, created, data, directory):
             offset = seq * OFFSETS_PER_MESSAGE + position * OFFSETS_PER_POSITION
             insert_event(conn, file_id, offset, event)
     conn.commit()
+
+
+def _parts_by_message(source, session_id) -> dict[str, list[dict]]:
+    """Assistant content stored outside its message; databases from before that change have no such table."""
+    if not _has_table(source, "session_part"):
+        return {}
+    parts = {}
+    for message_id, raw in source.execute(
+        "select message_id, data from session_part where session_id = ? order by message_id, ordinal", (session_id,)
+    ):
+        parts.setdefault(message_id, []).append(json.loads(raw))
+    return parts
+
+
+def _has_table(source, name: str) -> bool:
+    return source.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is not None
 
 
 def _project_of(directory: str) -> str:
