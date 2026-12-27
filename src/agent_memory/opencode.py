@@ -16,6 +16,7 @@ from agent_memory.store import add_file, insert_event, set_title
 SOURCE = "opencode"
 PLACES_PER_MESSAGE = 2 ** 20
 PLACES_PER_POSITION = 2  # a call and its output
+META_TYPES = ("skill", "system", "synthetic")  # text given to the model that the user did not write
 FINISHED = ("completed", "error")  # an unfinished call may be one to this server, not yet recognisable
 
 
@@ -82,6 +83,10 @@ def _events_of(message: Message, data: dict) -> list[tuple[int, Event]]:
     """The events of one message, each with its place: two places per position, for a call and its output."""
     if message.type == "user":
         events = [(0, _event(message, message.id, "user", data["text"]))]
+    elif message.type in META_TYPES:
+        events = [(0, _event(message, message.id, "user", data["text"], is_meta=True))]
+    elif message.type == "compaction" and data["status"] == "completed":
+        events = [(0, _event(message, message.id, "user", data["summary"], is_meta=True))]
     elif message.type == "shell" and data["status"] != "running":
         events = list(enumerate(_shell_events(message, data)))
     elif message.type == "assistant":
@@ -137,8 +142,7 @@ def _event(message: Message, uuid: str, role: str, text: str, created: int | Non
     return Event(
         uuid=uuid, parent_uuid=None, message_id=message.id, role=role,
         timestamp=_timestamp(message.created if created is None else created), cwd=message.cwd,
-        git_branch=None, is_sidechain=False, is_meta=False, text=storable(text),
-        **{"tool_name": None, **fields},
+        git_branch=None, is_sidechain=False, text=storable(text), **{"is_meta": False, "tool_name": None, **fields},
     )
 
 

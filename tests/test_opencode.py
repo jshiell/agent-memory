@@ -3,7 +3,7 @@ import json
 import pytest
 
 from agent_memory.opencode import ingest_opencode
-from agent_memory.tools import sessions_list, sessions_read
+from agent_memory.tools import sessions_list, sessions_read, sessions_search
 from opencode_db import START, FakeOpenCode, reasoning, text, tool
 
 
@@ -114,3 +114,37 @@ def test_a_finished_shell_command_is_stored_with_its_output(opencode, db):
         ("msg_1:result", "user", "2026-12-23T04:26:40.250Z", 0, 1, "/work/a\n"),
         ("msg_2", "user", "2026-12-23T04:26:40.100Z", 0, 0, "sleep 1"),
     ]
+
+
+@pytest.mark.parametrize("message_type, data", [
+    ("compaction", {"status": "completed", "summary": "nginx was discussed"}),
+    ("skill", {"name": "tdd", "text": "nginx was discussed"}),
+    ("system", {"text": "nginx was discussed"}),
+    ("synthetic", {"text": "nginx was discussed", "description": "note"}),
+])
+def test_text_the_user_did_not_write_is_found_only_with_include_meta(opencode, db, message_type, data):
+    opencode.session()
+    opencode.message("msg_1", message_type, data)
+
+    ingest_opencode(opencode.path, db)
+
+    assert sessions_search(db, "nginx") == []
+    assert [hit["event_uuid"] for hit in sessions_search(db, "nginx", include_meta=True)] == ["msg_1"]
+
+
+@pytest.mark.parametrize("message_type, data", [
+    ("compaction", {"status": "running"}),
+    ("compaction", {"status": "failed"}),
+    ("idle", {"outcome": "completed"}),
+    ("agent-switched", {"agent": "build"}),
+    ("model-switched", {"model": {"id": "m"}}),
+    ("location-switched", {"directory": "/work/b"}),
+    ("something-new", {"text": "from a later OpenCode"}),
+])
+def test_messages_without_conversation_text_store_nothing(opencode, db, message_type, data):
+    opencode.session()
+    opencode.message("msg_1", message_type, data)
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == []
