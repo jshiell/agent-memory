@@ -112,7 +112,10 @@ def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
 
 def _output_text(state: dict) -> str:
     """Only the text: files can be inline base64."""
-    return "\n".join(item["text"] for item in state.get("content", []) if item["type"] == "text")
+    texts = [item["text"] for item in state.get("content", []) if item["type"] == "text"]
+    if state["status"] == "error":
+        texts.append(state["error"]["message"])
+    return "\n".join(texts)
 
 
 def _result(message: Message, call_uuid: str, text: str, time: dict) -> Event:

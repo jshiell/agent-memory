@@ -79,3 +79,18 @@ def test_a_finished_tool_call_is_stored_as_a_call_and_its_result(opencode, db):
     )
     assert json.loads(call[-1]) == [{"name": "read", "input": {"path": "/etc/nginx.conf"}}]
     assert result == ("msg_1:1:result", "user", "2026-12-23T04:26:40.250Z", None, 1, "server {\n}", None)
+
+
+def test_a_failed_tool_call_keeps_its_output_and_the_error_message(opencode, db):
+    opencode.session()
+    error = {"type": "tool.failed", "message": "permission denied"}
+    opencode.assistant(
+        "msg_1",
+        tool("read", {"path": "/a"}, text("half the file"), status="error", error=error),
+        tool("read", {"path": "/b"}, status="error", error=error),
+    )
+
+    ingest_opencode(opencode.path, db)
+
+    results = [text for text, in db.execute("select text from events where is_tool_result order by offset")]
+    assert results == ["half the file\npermission denied", "permission denied"]
