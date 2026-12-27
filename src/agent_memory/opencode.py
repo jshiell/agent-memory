@@ -141,7 +141,7 @@ def _ingest_changed_sessions(source: Source, conn) -> None:
 def _session_ids(source: Source) -> list[str]:
     if not source.has_table("session_v2"):  # only OpenCode 1 has used this database
         return []
-    return [session_id for session_id, in source.rows("select id from session_v2")]
+    return [session_id for session_id, in source.rows("select id from session_v2 order by time_updated desc, id")]
 
 
 def _read_session(source: Source, conn, session_id: str) -> Session | None:

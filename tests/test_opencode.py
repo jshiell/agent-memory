@@ -536,3 +536,14 @@ def test_a_folder_that_may_not_be_read_counts_as_unreadable(opencode, db):
         assert ingest_opencode(opencode.path, db) == IngestResult(partial=False, unreadable_files=1)
     finally:
         folder.chmod(0o700)
+
+
+def test_the_most_recently_used_session_is_read_first(opencode, db):
+    opencode.session("ses_1", updated=START + 2000)
+    opencode.session("ses_2", updated=START + 3000)
+    opencode.session("ses_3", updated=START + 1000)
+
+    ingest_opencode(opencode.path, db)
+
+    read = [session_id for session_id, in db.execute("select session_id from files order by id")]
+    assert read == ["ses_2", "ses_1", "ses_3"]
