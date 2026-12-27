@@ -138,6 +138,21 @@ def insert_event(conn, file_id, offset, event: Event) -> None:
     )
 
 
+def store_differences(conn, file_id, events: list[tuple[int, Event]]) -> None:
+    """Store a transcript read whole, given with offsets, leaving events that are already stored as they are."""
+    stored = {
+        uuid: columns for uuid, *columns in conn.execute(
+            "select uuid, offset, role, timestamp, is_meta, tool_name, text, tool_input from events where file_id = ?",
+            (file_id,),
+        )
+    }
+    for offset, event in events:
+        columns = [offset, event.role, event.timestamp, int(event.is_meta), event.tool_name, event.text, event.tool_input]
+        if stored.get(event.uuid) != columns:
+            conn.execute("delete from events where file_id = ? and uuid = ?", (file_id, event.uuid))
+            insert_event(conn, file_id, offset, event)
+
+
 def set_title(conn, file_id, title: str) -> None:
     conn.execute("update files set title = ? where id = ?", (title, file_id))
 

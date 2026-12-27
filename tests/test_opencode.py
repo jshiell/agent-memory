@@ -198,3 +198,22 @@ def test_an_unchanged_session_is_not_read_again(opencode, db, sequence_row_exist
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["as first read"]
+
+
+def test_only_what_changed_in_a_session_is_stored_again(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "stays the same")
+    opencode.user("msg_2", "original wording")
+    opencode.assistant("msg_3", text("Let me look"), tool("read", {"path": "/a"}, status="running"))
+    ingest_opencode(opencode.path, db)
+    row_ids = dict(db.execute("select uuid, id from events"))
+
+    opencode.edit("msg_2", {"text": "better wording"})
+    opencode.edit("msg_3", {"content": [text("Let me look"), tool("read", {"path": "/a"}, text("contents"))]})
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["stays the same", "better wording", "Let me look", "read\npath: /a", "contents"]
+    assert sessions_search(db, "original") == []
+    assert [hit["event_uuid"] for hit in sessions_search(db, "better")] == ["msg_2"]
+    now = dict(db.execute("select uuid, id from events"))
+    assert (now["msg_1"], now["msg_3:0"]) == (row_ids["msg_1"], row_ids["msg_3:0"])

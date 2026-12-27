@@ -11,7 +11,7 @@ from pathlib import Path
 
 from agent_memory.ingest import IngestResult
 from agent_memory.parse import Event, storable, tool_call_text, tool_input_json
-from agent_memory.store import add_file, insert_event, set_title
+from agent_memory.store import add_file, set_title, store_differences
 
 SOURCE = "opencode"
 FIRST_STATE = 2  # added to OpenCode's sequence, which starts at -1, so 0 still means never read
@@ -82,7 +82,15 @@ def _ingest_session(source, conn, session: Session) -> None:
     file_id = add_file(conn, session.path, session.project, session.id, source=SOURCE)
     if session.title:
         set_title(conn, file_id, session.title)
+    store_differences(conn, file_id, _events_in(source, session))
+    conn.execute("update files set ingested_to = ? where id = ?", (session.state, file_id))
+    conn.commit()
+
+
+def _events_in(source, session: Session) -> list[tuple[int, Event]]:
+    """The session's events with their offsets. A later message never shifts an earlier one's offsets."""
     parts = _parts_by_message(source, session.id)
+    events = []
     for message_id, message_type, seq, created, raw in source.execute(
         "select id, type, seq, time_created, data from session_message where session_id = ? order by seq",
         (session.id,),
@@ -90,10 +98,9 @@ def _ingest_session(source, conn, session: Session) -> None:
         data = json.loads(raw)
         if message_type == "assistant":
             data["content"] = parts.get(message_id, []) + data.get("content", [])
-        for place, event in _events_of(Message(message_id, message_type, created, session.cwd), data):
-            insert_event(conn, file_id, seq * PLACES_PER_MESSAGE + place, event)
-    conn.execute("update files set ingested_to = ? where id = ?", (session.state, file_id))
-    conn.commit()
+        message = Message(message_id, message_type, created, session.cwd)
+        events += [(seq * PLACES_PER_MESSAGE + place, event) for place, event in _events_of(message, data)]
+    return events
 
 
 def _parts_by_message(source, session_id) -> dict[str, list[dict]]:
