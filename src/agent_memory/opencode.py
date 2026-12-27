@@ -69,43 +69,96 @@ class Transcript:
             self.skipped.append(SkippedRow(offsets, f"{type(error).__name__}: {error}", raw.encode()))
 
 
+class SourceUnreadable(Exception):
+    """OpenCode's database could not be read. Its own type, because SQLite reports trouble with
+    the index by the same errors, and that must stop the ingest."""
+
+
+class Source:
+    """OpenCode's database, opened read-only. Every read of it goes through `rows`."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        with _reading():
+            self._conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=30)
+        self._conn.text_factory = lambda raw: raw.decode(errors="replace")  # a bad byte must not fail the whole read
+
+    def rows(self, sql: str, *parameters) -> list[tuple]:
+        with _reading():
+            return self._conn.execute(sql, parameters).fetchall()
+
+    def has_table(self, name: str) -> bool:
+        return bool(self.rows("select 1 from sqlite_master where type = 'table' and name = ?", name))
+
+    @contextmanager
+    def snapshot(self):
+        """Everything read inside comes from one moment."""
+        self.rows("begin")
+        try:
+            yield
+        finally:
+            self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+@contextmanager
+def _reading():
+    try:
+        yield
+    except sqlite3.DatabaseError as error:
+        raise SourceUnreadable(str(error)) from error
+
+
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
     """Ingest the OpenCode sessions that changed since they were last read."""
-    database = Path(database).resolve()
-    if not database.exists():
-        return IngestResult(partial=False)
-    source = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=30)
-    source.text_factory = lambda raw: raw.decode(errors="replace")  # one bad byte must not fail the whole read
+    path = Path(database).resolve()
     try:
-        for session_id in _session_ids(source):
-            if _is_pending(conn, _read_session(source, conn, database, session_id)):
-                _ingest_session(source, conn, database, session_id)
-    finally:
-        source.close()
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return IngestResult(partial=False)
+    except OSError:
+        return IngestResult(partial=False, unreadable_files=1)
+    try:
+        source = Source(path)
+        try:
+            _ingest_changed_sessions(source, conn)
+        finally:
+            source.close()
+    except SourceUnreadable:
+        conn.rollback()
+        return IngestResult(partial=False, unreadable_files=1)
     return IngestResult(partial=False)
 
 
-def _session_ids(source) -> list[str]:
-    if not _has_table(source, "session_v2"):  # only OpenCode 1 has used this database
+def _ingest_changed_sessions(source: Source, conn) -> None:
+    for session_id in _session_ids(source):
+        if _is_pending(conn, _read_session(source, conn, session_id)):
+            _ingest_session(source, conn, session_id)
+
+
+def _session_ids(source: Source) -> list[str]:
+    if not source.has_table("session_v2"):  # only OpenCode 1 has used this database
         return []
-    return [session_id for session_id, in source.execute("select id from session_v2").fetchall()]
+    return [session_id for session_id, in source.rows("select id from session_v2")]
 
 
-def _read_session(source, conn, database: Path, session_id: str) -> Session | None:
+def _read_session(source: Source, conn, session_id: str) -> Session | None:
     """The session as it is now; None when OpenCode has deleted it."""
-    row = source.execute(
+    found = source.rows(
         """
         select parent_id, directory, title, max(
             coalesce((select seq from event_sequence where aggregate_id = session_v2.id), -1),
             coalesce((select max(seq) from session_message where session_id = session_v2.id), -1)
         ) from session_v2 where id = ?
         """,
-        (session_id,),
-    ).fetchone()
-    if row is None:
+        session_id,
+    )
+    if not found:
         return None
-    parent_id, directory, title, last_change = row
-    path = f"{database}#{session_id}"
+    parent_id, directory, title, last_change = found[0]
+    path = f"{source.path}#{session_id}"
     top_id, project = _topmost(source, conn, path, session_id, parent_id, directory)
     return Session(
         id=session_id, path=path, top_id=top_id, project=project,
@@ -113,18 +166,18 @@ def _read_session(source, conn, database: Path, session_id: str) -> Session | No
     )
 
 
-def _topmost(source, conn, path: str, session_id: str, parent_id: str | None, directory: str) -> tuple[str, str]:
+def _topmost(source: Source, conn, path: str, session_id: str, parent_id: str | None, directory: str) -> tuple[str, str]:
     """The id and project of the session the user started, which a subagent's events belong to.
     OpenCode deletes a parent before its subagents. One already indexed then stays where it is."""
     seen = {session_id}
     while parent_id and parent_id not in seen:
         seen.add(parent_id)
         session_id = parent_id
-        parent = source.execute("select parent_id, directory from session_v2 where id = ?", (session_id,)).fetchone()
-        if parent is None:
+        parent = source.rows("select parent_id, directory from session_v2 where id = ?", session_id)
+        if not parent:
             stored = conn.execute("select session_id, project from files where path = ?", (path,)).fetchone()
             return stored or (session_id, _project_of(directory))
-        parent_id, directory = parent
+        parent_id, directory = parent[0]
     return session_id, _project_of(directory)
 
 
@@ -137,14 +190,13 @@ def _is_pending(conn, session: Session | None) -> bool:
     return stored != (session.project, session.top_id, session.title, session.state)
 
 
-def _ingest_session(source, conn, database: Path, session_id: str) -> None:
+def _ingest_session(source: Source, conn, session_id: str) -> None:
     """Take the index's lock before reading, so a slow server cannot store older content over newer."""
     conn.execute("begin immediate")
-    source.execute("begin")
-    session = _read_session(source, conn, database, session_id)
-    if _is_pending(conn, session):
-        _store_session(conn, session, _read_transcript(source, session))
-    source.rollback()
+    with source.snapshot():
+        session = _read_session(source, conn, session_id)
+        if _is_pending(conn, session):
+            _store_session(conn, session, _read_transcript(source, session))
     conn.commit()
 
 
@@ -159,13 +211,12 @@ def _store_session(conn, session: Session, transcript: Transcript) -> None:
     )
 
 
-def _read_transcript(source, session: Session) -> Transcript:
+def _read_transcript(source: Source, session: Session) -> Transcript:
     """The session's events. A later message never shifts an earlier one's offsets."""
     parts = _parts_by_message(source, session.id)
     transcript = Transcript()
-    for message_id, message_type, seq, created, raw in source.execute(
-        "select id, type, seq, time_created, data from session_message where session_id = ? order by seq",
-        (session.id,),
+    for message_id, message_type, seq, created, raw in source.rows(
+        "select id, type, seq, time_created, data from session_message where session_id = ? order by seq", session.id
     ):
         message = Message(message_id, message_type, created, session)
         offsets = range(seq * PLACES_PER_MESSAGE, (seq + 1) * PLACES_PER_MESSAGE)
@@ -187,20 +238,15 @@ def _add_content(transcript: Transcript, message: Message, offsets: range, parts
             transcript.add(places, _events_of_part(message, f"{message.id}:{position}", json.loads(raw)))
 
 
-def _parts_by_message(source, session_id) -> dict[str, list[str]]:
+def _parts_by_message(source: Source, session_id: str) -> dict[str, list[str]]:
     """Assistant content stored outside its message; databases from before that change have no such table."""
-    if not _has_table(source, "session_part"):
-        return {}
     parts = {}
-    for message_id, raw in source.execute(
-        "select message_id, data from session_part where session_id = ? order by message_id, ordinal", (session_id,)
-    ):
-        parts.setdefault(message_id, []).append(raw)
+    if source.has_table("session_part"):
+        for message_id, raw in source.rows(
+            "select message_id, data from session_part where session_id = ? order by message_id, ordinal", session_id
+        ):
+            parts.setdefault(message_id, []).append(raw)
     return parts
-
-
-def _has_table(source, name: str) -> bool:
-    return source.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is not None
 
 
 def _project_of(directory: str) -> str:

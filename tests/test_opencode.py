@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -493,3 +494,45 @@ def test_a_database_without_version_2_sessions_is_not_a_problem(opencode, db):
     opencode.conn.execute("drop table session_v2")
 
     assert ingest_opencode(opencode.path, db) == IngestResult(partial=False)
+
+
+def test_a_file_that_is_not_a_database_counts_as_unreadable(tmp_path, db):
+    path = tmp_path / "opencode.db"
+    path.write_text("not a database, and longer than the header SQLite looks at" * 20)
+
+    assert ingest_opencode(path, db) == IngestResult(partial=False, unreadable_files=1)
+
+
+def test_a_session_that_cannot_be_read_leaves_the_index_as_it_was_and_unlocked(opencode, db, db_path):
+    opencode.session()
+    opencode.user("msg_1", "hello")
+    ingest_opencode(opencode.path, db)
+    opencode.user("msg_2", "never read")
+    before_write_lock(db, lambda: opencode.conn.execute("alter table session_message rename column data to other"))
+
+    assert ingest_opencode(opencode.path, db) == IngestResult(partial=False, unreadable_files=1)
+
+    assert stored_texts(db) == ["hello"]
+    other = open_db(db_path)
+    other.execute("pragma busy_timeout = 0")
+    other.execute("begin immediate")
+
+
+def test_a_locked_index_is_not_blamed_on_opencode(opencode, db, db_path):
+    opencode.session()
+    opencode.user("msg_1", "hello")
+    db.execute("pragma busy_timeout = 0")
+    other = open_db(db_path)
+    other.execute("begin immediate")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        ingest_opencode(opencode.path, db)
+
+
+def test_a_folder_that_may_not_be_read_counts_as_unreadable(opencode, db):
+    folder = opencode.path.parent
+    folder.chmod(0)
+    try:
+        assert ingest_opencode(opencode.path, db) == IngestResult(partial=False, unreadable_files=1)
+    finally:
+        folder.chmod(0o700)
