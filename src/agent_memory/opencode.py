@@ -293,12 +293,12 @@ def _is_own_call(part: dict) -> bool:
 
 
 def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
-    name, state, time = part["name"], part["state"], part["time"]
+    name, state, times = part["name"], part["state"], part["time"]
     call = _event(
-        message, uuid, "assistant", tool_call_text(name, state["input"]), created=time["created"],
+        message, uuid, "assistant", tool_call_text(name, state["input"]), created=times["created"],
         tool_name=storable(name), tool_input=tool_input_json([(name, state["input"])]),
     )
-    return [call, _result(message, uuid, _output_text(state), time)]
+    return [call, _result(message, uuid, _output_text(state), times)]
 
 
 def _shell_events(message: Message, data: dict) -> list[Event]:
@@ -315,9 +315,9 @@ def _output_text(state: dict) -> str:
     return "\n".join(texts)
 
 
-def _result(message: Message, call_uuid: str, text: str, time: dict) -> Event:
+def _result(message: Message, call_uuid: str, text: str, times: dict) -> Event:
     return _event(
-        message, f"{call_uuid}:result", "user", text, created=time.get("completed", time["created"]),
+        message, f"{call_uuid}:result", "user", text, created=times.get("completed", times["created"]),
         result_ids=(call_uuid,),
     )
 

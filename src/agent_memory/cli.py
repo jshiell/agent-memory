@@ -4,8 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-from agent_memory.ingest import ingest
 from agent_memory.server import build_server
+from agent_memory.sources import ingest_all
 from agent_memory.store import count_skipped_lines, open_db
 
 
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> None:
     if args == ["ingest"]:
         _ingest_everything()
     elif not args:
-        build_server(default_db_path(), default_projects_root()).run()
+        build_server(default_db_path(), default_projects_root(), opencode_db=default_opencode_db()).run()
     else:
         sys.exit("usage: agent-memory [ingest]")
 
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> None:
 def _ingest_everything() -> None:
     conn = open_db(default_db_path())
     try:
-        result = ingest(default_projects_root(), conn)
+        result = ingest_all(conn, default_projects_root(), default_opencode_db())
         sessions = conn.execute("select count(distinct project || '/' || session_id) from files").fetchone()[0]
         events = conn.execute("select count(*) from events").fetchone()[0]
         skipped = count_skipped_lines(conn)

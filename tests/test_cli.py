@@ -1,11 +1,14 @@
+import asyncio
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from mcp import Client, StdioServerParameters, stdio_client
 
 from agent_memory.cli import default_opencode_db, main
+from opencode_db import FakeOpenCode
 from transcripts import row, write_lines
 
 
@@ -82,3 +85,44 @@ def test_opencode_database_is_found_where_opencode_puts_it(monkeypatch, environm
         monkeypatch.setenv(name, value)
 
     assert default_opencode_db() == (expected and Path(expected))
+
+
+def test_ingest_command_covers_opencode(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "index.db"))
+    write_lines(tmp_path / ".claude" / "projects" / "-work-a" / "s1.jsonl", row("user", "u1", "hello"))
+    opencode = FakeOpenCode(tmp_path / ".local" / "share" / "opencode" / "opencode.db")
+    opencode.session()
+    opencode.user("msg_1", "hello")
+
+    main(["ingest"])
+
+    assert capsys.readouterr().out == "Indexed 2 sessions, 2 events\n"
+
+
+def test_ingest_command_works_when_opencode_keeps_its_data_in_memory(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "index.db"))
+    monkeypatch.setenv("OPENCODE_DB", ":memory:")
+
+    main(["ingest"])
+
+    assert capsys.readouterr().out == "Indexed 0 sessions, 0 events\n"
+
+
+def test_the_server_started_from_the_command_line_covers_opencode(tmp_path, monkeypatch):
+    """Speaks the protocol to a real server process."""
+    write_lines(tmp_path / ".claude" / "projects" / "-work-a" / "s1.jsonl", row("user", "u1", "hello"))
+    opencode = FakeOpenCode(tmp_path / ".local" / "share" / "opencode" / "opencode.db")
+    opencode.session()
+    opencode.user("msg_1", "hello")
+    env = {**os.environ, "HOME": str(tmp_path), "AGENT_MEMORY_DB": str(tmp_path / "index.db")}
+    server = StdioServerParameters(
+        command=sys.executable, args=["-c", "from agent_memory.cli import main; main([])"], env=env,
+    )
+
+    async def list_sessions():
+        async with Client(stdio_client(server)) as client:
+            return await client.call_tool("sessions_list", {})
+
+    sessions = asyncio.run(list_sessions()).structured_content["result"]
+    assert {session["source"] for session in sessions} == {"claude-code", "opencode"}

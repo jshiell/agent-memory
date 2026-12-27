@@ -5,6 +5,7 @@ import pytest
 from mcp import Client
 
 from agent_memory.server import build_server
+from opencode_db import FakeOpenCode
 from transcripts import row, write_lines
 
 
@@ -180,3 +181,42 @@ def test_query_description_covers_the_skipped_lines_table(server):
     description = next(t for t in list_tools(server) if t.name == "sessions_query").description
 
     assert "skipped_lines(file_id, offset, error, raw)" in description
+
+
+@pytest.fixture
+def opencode(tmp_path):
+    return FakeOpenCode(tmp_path / "opencode" / "opencode.db")
+
+
+def test_one_search_covers_both_tools(projects, db_path, opencode):
+    write_sessions(projects, "s1")
+    opencode.session("ses_1")
+    opencode.user("msg_1", "needle from OpenCode")
+    server = build_server(db_path, projects, opencode_db=opencode.path)
+
+    hits = call(server, "sessions_search", query="needle").structured_content["result"]
+
+    assert {(hit["source"], hit["session_id"]) for hit in hits} == {("claude-code", "s1"), ("opencode", "ses_1")}
+
+
+def test_opencode_waits_while_claude_code_transcripts_are_behind(projects, db_path, opencode):
+    write_sessions(projects, "s1", "s2")
+    for name in ("1", "2"):
+        opencode.session(f"ses_{name}")
+        opencode.user(f"msg_{name}", "hello", session_id=f"ses_{name}")
+    server = build_server(db_path, projects, ingest_budget_seconds=0, opencode_db=opencode.path)
+
+    results = [call(server, "sessions_list").structured_content for _ in range(4)]
+
+    assert [len(result["result"]) for result in results] == [1, 3, 4, 4]
+    assert [result.get("index_partial", False) for result in results] == [True, True, False, False]
+
+
+def test_unreadable_files_of_both_tools_are_added_up(projects, db_path, tmp_path):
+    write_sessions(projects, "s1")
+    (projects / "-work-a" / "s1.jsonl").chmod(0)
+    broken = tmp_path / "opencode.db"
+    broken.write_text("not a database" * 100)
+    server = build_server(db_path, projects, opencode_db=broken)
+
+    assert call(server, "sessions_list").structured_content == {"result": [], "unreadable_files": 2}

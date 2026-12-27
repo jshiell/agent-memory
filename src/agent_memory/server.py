@@ -8,7 +8,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from agent_memory import tools
-from agent_memory.ingest import IngestResult, ingest
+from agent_memory.ingest import IngestResult
+from agent_memory.sources import ingest_all
 from agent_memory.store import count_skipped_lines, open_db
 
 INGEST_BUDGET_SECONDS = 5.0
@@ -33,7 +34,8 @@ def _readable_errors(function):
     return wrapper
 
 
-def build_server(db_path, projects_root, ingest_budget_seconds: float = INGEST_BUDGET_SECONDS) -> MCPServer:
+def build_server(db_path, projects_root, ingest_budget_seconds: float = INGEST_BUDGET_SECONDS,
+                 opencode_db=None) -> MCPServer:
     server = MCPServer("agent-memory")
 
     @contextmanager
@@ -42,7 +44,7 @@ def build_server(db_path, projects_root, ingest_budget_seconds: float = INGEST_B
         and any warnings to add to the result."""
         conn = open_db(db_path)
         try:
-            ingested = ingest(projects_root, conn, ingest_budget_seconds)
+            ingested = ingest_all(conn, projects_root, opencode_db, ingest_budget_seconds)
             try:
                 yield conn, _warnings(conn, ingested)
             except tools.NotInIndex as error:
