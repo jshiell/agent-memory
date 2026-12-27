@@ -72,15 +72,23 @@ class Transcript:
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
     """Ingest the OpenCode sessions that changed since they were last read."""
     database = Path(database).resolve()
+    if not database.exists():
+        return IngestResult(partial=False)
     source = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=30)
     source.text_factory = lambda raw: raw.decode(errors="replace")  # one bad byte must not fail the whole read
     try:
-        for session_id, in source.execute("select id from session_v2").fetchall():
+        for session_id in _session_ids(source):
             if _is_pending(conn, _read_session(source, conn, database, session_id)):
                 _ingest_session(source, conn, database, session_id)
     finally:
         source.close()
     return IngestResult(partial=False)
+
+
+def _session_ids(source) -> list[str]:
+    if not _has_table(source, "session_v2"):  # only OpenCode 1 has used this database
+        return []
+    return [session_id for session_id, in source.execute("select id from session_v2").fetchall()]
 
 
 def _read_session(source, conn, database: Path, session_id: str) -> Session | None:

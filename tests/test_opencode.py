@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from agent_memory.ingest import IngestResult
 from agent_memory.opencode import ingest_opencode
 from agent_memory.store import open_db
 from agent_memory.tools import sessions_list, sessions_read, sessions_search
@@ -481,3 +482,14 @@ def test_a_tool_name_with_half_an_emoji_does_not_stop_the_ingest(opencode, db):
     ingest_opencode(opencode.path, db)
 
     assert db.execute("select tool_name from events order by offset").fetchall() == [("odd\ufffd",), (None,)]
+
+
+def test_no_opencode_database_is_not_a_problem(tmp_path, db):
+    assert ingest_opencode(tmp_path / "not installed" / "opencode.db", db) == IngestResult(partial=False)
+    assert not (tmp_path / "not installed").exists()
+
+
+def test_a_database_without_version_2_sessions_is_not_a_problem(opencode, db):
+    opencode.conn.execute("drop table session_v2")
+
+    assert ingest_opencode(opencode.path, db) == IngestResult(partial=False)
