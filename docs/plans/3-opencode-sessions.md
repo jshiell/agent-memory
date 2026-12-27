@@ -171,3 +171,11 @@ No test contains the words "Claude Code" from the `sessions_list` description.
 - If the server is registered under another name, its own calls are indexed.
 
 ## Deviations
+
+- **Cycle 14 (ef57870):** titles do not go through `storable`. Text that is not valid UTF-8 made Python refuse the row, and with it the whole database, so all text read from OpenCode is decoded with a replacement character instead. That also keeps the title comparison stable. Text inside JSON still goes through `storable`.
+- **Cycle 17 (6f2a6f2):** not only a guard. Taking the index lock before reading, and checking the session again under it, had not been built by an earlier cycle, so two of its three tests failed first.
+- **Cycle 19 (5b5d482):** also covers a session deleted between listing and reading, which is passed over.
+- **Between cycles 19 and 20 (8bb2f53):** an extra commit makes the test builder change rows and sequence in one transaction, as OpenCode does. Without that the concurrency test failed now and then.
+- **After cycle 20 (3d82192):** an extra commit passes tool names through `storable`, since half an emoji in one stopped the ingest.
+- **Cycle 22 (6c2240c):** also counts a folder that may not be read as unreadable, instead of treating OpenCode as not installed.
+- **Cycle 25 (31a55b4):** also tests a real server process started from the command line.
