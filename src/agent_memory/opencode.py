@@ -19,7 +19,7 @@ PLACES_PER_POSITION = 2  # a call and its output
 META_TYPES = ("skill", "system", "synthetic")  # text given to the model that the user did not write
 FINISHED = ("completed", "error")  # an unfinished call may be one to this server, not yet recognisable
 
-OWN_TOOL_PREFIX = "agent-memory_"
+OWN_TOOL_PREFIXES = ("agent-memory_", "agent-memory.")
 
 
 @dataclass(frozen=True)
@@ -111,8 +111,12 @@ def _events_of_part(message: Message, uuid: str, part: dict) -> list[Event]:
 
 
 def _is_own_call(part: dict) -> bool:
-    """Skip this server's own tool calls, so searching never re-indexes its own hits."""
-    return part["name"].startswith(OWN_TOOL_PREFIX)
+    """Skip this server's own tool calls, so searching never re-indexes its own hits.
+    OpenCode usually makes them from a script, whose own record lists the tools it called."""
+    if part["name"] == "execute":
+        calls = part["state"].get("metadata", {}).get("toolCalls", [])
+        return any(call["tool"].startswith(OWN_TOOL_PREFIXES) for call in calls)
+    return part["name"].startswith(OWN_TOOL_PREFIXES)
 
 
 def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:

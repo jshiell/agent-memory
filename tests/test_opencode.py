@@ -159,3 +159,28 @@ def test_calls_to_this_server_are_not_indexed(opencode, db):
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["before", "after"]
+
+
+@pytest.mark.parametrize("own_call", ["agent-memory.sessions_search", "agent-memory_sessions_search"])
+def test_a_script_that_called_this_server_is_not_indexed(opencode, db, own_call):
+    opencode.session()
+    calls = [{"tool": "other.lookup", "status": "completed"}, {"tool": own_call, "status": "completed"}]
+    opencode.assistant(
+        "msg_1", text("before"), tool("execute", {"code": "search()"}, text("old hit"), metadata={"toolCalls": calls}),
+    )
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["before"]
+
+
+@pytest.mark.parametrize("state", [
+    {}, {"metadata": {}}, {"metadata": {"toolCalls": [{"tool": "other.agent-memory", "status": "completed"}]}},
+])
+def test_other_scripts_are_indexed(opencode, db, state):
+    opencode.session()
+    opencode.assistant("msg_1", tool("execute", {"code": "look('agent-memory.x')"}, text("found"), **state))
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["execute\ncode: look('agent-memory.x')", "found"]
