@@ -233,7 +233,7 @@ def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
     name, state, time = part["name"], part["state"], part["time"]
     call = _event(
         message, uuid, "assistant", tool_call_text(name, state["input"]), created=time["created"],
-        tool_name=name, tool_input=tool_input_json([(name, state["input"])]),
+        tool_name=storable(name), tool_input=tool_input_json([(name, state["input"])]),
     )
     return [call, _result(message, uuid, _output_text(state), time)]
 

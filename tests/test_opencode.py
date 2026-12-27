@@ -472,3 +472,12 @@ def test_an_event_keeps_its_good_copy_when_its_row_becomes_malformed(opencode, d
     ingest_opencode(opencode.path, db)
 
     assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
+
+
+def test_a_tool_name_with_half_an_emoji_does_not_stop_the_ingest(opencode, db):
+    opencode.session()
+    opencode.assistant("msg_1", tool("odd\ud83d", {}, text("output")))
+
+    ingest_opencode(opencode.path, db)
+
+    assert db.execute("select tool_name from events order by offset").fetchall() == [("odd\ufffd",), (None,)]
