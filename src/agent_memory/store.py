@@ -8,6 +8,7 @@ from agent_memory.migrate import migrate
 from agent_memory.parse import Event, storable
 
 SCHEMA_VERSION = 3
+VANISHED_SHIFT = 2 ** 62  # makes any offset negative and keeps the order
 
 SCHEMA = """
 create table files(
@@ -139,7 +140,8 @@ def insert_event(conn, file_id, offset, event: Event) -> None:
 
 
 def store_differences(conn, file_id, events: list[tuple[int, Event]]) -> None:
-    """Store a transcript read whole, given with offsets, leaving events that are already stored as they are."""
+    """Store a transcript read whole, given with offsets, leaving events that are already stored as they are.
+    Events no longer in it get negative offsets, once, as in `set_events_aside`."""
     stored = {
         uuid: columns for uuid, *columns in conn.execute(
             "select uuid, offset, role, timestamp, is_meta, tool_name, text, tool_input from events where file_id = ?",
@@ -151,6 +153,12 @@ def store_differences(conn, file_id, events: list[tuple[int, Event]]) -> None:
         if stored.get(event.uuid) != columns:
             conn.execute("delete from events where file_id = ? and uuid = ?", (file_id, event.uuid))
             insert_event(conn, file_id, offset, event)
+    current = {event.uuid for _, event in events}
+    vanished = [uuid for uuid, (offset, *_) in stored.items() if offset >= 0 and uuid not in current]
+    conn.executemany(
+        "update events set offset = offset - ? where file_id = ? and uuid = ?",
+        [(VANISHED_SHIFT, file_id, uuid) for uuid in vanished],
+    )
 
 
 def set_title(conn, file_id, title: str) -> None:

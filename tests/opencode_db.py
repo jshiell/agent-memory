@@ -66,6 +66,12 @@ class FakeOpenCode:
         self.edit_silently(message_id, data)
         self.advance(session_id)
 
+    def remove(self, *message_ids, session_id="ses_1"):
+        """What a committed revert does."""
+        self.conn.executemany("delete from session_part where message_id = ?", [(i,) for i in message_ids])
+        self.conn.executemany("delete from session_message where id = ?", [(i,) for i in message_ids])
+        self.advance(session_id)
+
     def part(self, message_id, ordinal, data, session_id="ses_1"):
         time = START + self.advance(session_id) * 1000
         self.conn.execute(

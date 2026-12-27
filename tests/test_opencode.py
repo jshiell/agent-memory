@@ -243,3 +243,39 @@ def test_a_title_that_is_not_valid_utf8_is_stored_and_does_not_cause_a_new_read_
 
     assert stored_texts(db) == ["as first read"]
     assert sessions_list(db)[0]["title"] == "ok \ufffd"
+
+
+def test_reverted_messages_stay_searchable_and_apart_from_the_transcript(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "kept")
+    opencode.user("msg_2", "reverted question")
+    opencode.assistant("msg_3", text("reverted answer"))
+    ingest_opencode(opencode.path, db)
+
+    opencode.remove("msg_2", "msg_3")
+    opencode.user("msg_4", "asked again")
+    ingest_opencode(opencode.path, db)
+
+    def reverted():
+        return db.execute("select uuid, offset from events where offset < 0 order by offset").fetchall()
+
+    set_aside = reverted()
+    assert [uuid for uuid, _ in set_aside] == ["msg_2", "msg_3:0"]
+    assert stored_texts(db) == ["reverted question", "reverted answer", "kept", "asked again"]
+    assert {hit["event_uuid"] for hit in sessions_search(db, "reverted")} == {"msg_2", "msg_3:0"}
+    for number in range(5, 8):
+        opencode.user(f"msg_{number}", "more")
+        ingest_opencode(opencode.path, db)
+        assert reverted() == set_aside
+
+
+def test_a_deleted_session_stays_in_the_index(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "hello")
+    ingest_opencode(opencode.path, db)
+
+    opencode.remove("msg_1")
+    opencode.conn.execute("delete from session_v2")
+    ingest_opencode(opencode.path, db)
+
+    assert [e["text"] for e in sessions_read(db, "ses_1")] == ["hello"]
