@@ -460,6 +460,20 @@ def test_malformed_messages_and_parts_are_kept_aside_once_and_the_rest_is_indexe
     ]
 
 
+def test_a_malformed_message_does_not_hide_the_parts_stored_outside_it(opencode, db):
+    opencode.session()
+    opencode.message("msg_1", "assistant", {"content": None})
+    opencode.part("msg_1", 0, {"type": "tool"})
+    opencode.part("msg_1", 1, text("part survives"))
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["part survives"]
+    assert [json.loads(raw) for raw, in db.execute("select raw from skipped_lines order by offset")] == [
+        {"type": "tool"}, {"content": None},
+    ]
+
+
 def test_an_event_keeps_its_good_copy_when_its_row_becomes_malformed(opencode, db):
     opencode.session()
     opencode.user("msg_1", "good question")

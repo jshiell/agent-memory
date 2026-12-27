@@ -229,18 +229,20 @@ def _read_transcript(source: Source, session: Session) -> Transcript:
     ):
         message = Message(message_id, message_type, created, session)
         offsets = range(seq * PLACES_PER_MESSAGE, (seq + 1) * PLACES_PER_MESSAGE)
-        with transcript.skipping_malformed(offsets, raw):
-            data = json.loads(raw)
-            if message_type == "assistant":
-                inline = [json.dumps(part) for part in data.get("content", [])]
-                _add_content(transcript, message, offsets, parts.get(message_id, []) + inline)
-            else:
-                transcript.add(offsets, _events_of(message, data))
+        if message_type == "assistant":
+            _add_content(transcript, message, offsets, parts.get(message_id, []), raw)
+        else:
+            with transcript.skipping_malformed(offsets, raw):
+                transcript.add(offsets, _events_of(message, json.loads(raw)))
     return transcript
 
 
-def _add_content(transcript: Transcript, message: Message, offsets: range, parts: list[str]) -> None:
-    for position, raw in enumerate(parts):
+def _add_content(transcript: Transcript, message: Message, offsets: range, parts: list[str], raw_message: str) -> None:
+    """The parts stored outside the message, then those inside it."""
+    inline = []
+    with transcript.skipping_malformed(offsets[len(parts) * PLACES_PER_POSITION:], raw_message):
+        inline = [json.dumps(part) for part in json.loads(raw_message).get("content", [])]
+    for position, raw in enumerate(parts + inline):
         start = position * PLACES_PER_POSITION
         places = offsets[start:start + PLACES_PER_POSITION]
         with transcript.skipping_malformed(places, raw):
