@@ -333,4 +333,8 @@ def _event(message: Message, uuid: str, role: str, text: str, created: int | Non
 
 def _timestamp(epoch_ms: int) -> str:
     """The format Claude Code uses, because timestamps are compared as text."""
-    return datetime.fromtimestamp(epoch_ms / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{epoch_ms % 1000:03d}Z"
+    try:
+        moment = datetime.fromtimestamp(epoch_ms / 1000, UTC)
+    except OSError as error:  # what some impossible times raise; it must count as malformed like the others
+        raise ValueError(str(error)) from error
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{epoch_ms % 1000:03d}Z"

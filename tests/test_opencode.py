@@ -476,6 +476,18 @@ def test_an_event_keeps_its_good_copy_when_its_row_becomes_malformed(opencode, d
     assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
 
 
+@pytest.mark.parametrize("created", [3 * 10 ** 20, 10 ** 30, -(10 ** 17), float("nan"), "noon"])
+def test_an_impossible_time_does_not_stop_the_ingest(opencode, db, created):
+    opencode.session()
+    opencode.message("msg_1", "shell", {"command": "ls", "status": "exited", "time": {"created": created}})
+    opencode.user("msg_2", "after")
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["after"]
+    assert db.execute("select count(*) from skipped_lines").fetchone() == (1,)
+
+
 def test_a_tool_name_with_half_an_emoji_does_not_stop_the_ingest(opencode, db):
     opencode.session()
     opencode.assistant("msg_1", tool("odd\ud83d", {}, text("output")))
