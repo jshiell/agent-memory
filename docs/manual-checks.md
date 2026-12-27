@@ -29,7 +29,11 @@ To undo: quit all sessions, check out the previous commit, remove `index.db`, `i
 ## Upgrade the live index to schema version 3
 
 - **From:** plan 3 (`docs/plans/3-opencode-sessions.md`), cycle 1
-- **Status:** open
+- **Status:** verified 2026-12-27
+- **Evidence:**
+  - The index is at version 3 and passes its integrity check: 623 files and 67,122 events, up from 601 and 65,163 in `index.db.v2.bak`.
+  - Compared row by row with the backup: no events or files missing, no event changed, no title lost.
+  - Every file from the backup has the source `claude-code`, and `sessions_list` shows the source.
 
 Starting a server upgrades the index, so do steps 1 to 3 before any new session starts on the new code.
 
@@ -55,6 +59,7 @@ To undo: quit all sessions, check out the commit before the merge (0dcfa19), rem
 
 - **From:** plan 3 (`docs/plans/3-opencode-sessions.md`), cycles 4 to 25
 - **Status:** open
+- **So far (2026-12-27):** five real OpenCode sessions are indexed, each with one user message, and no rows were skipped. None has a reply, tool call, subagent or revert, so the steps below are still to do. A server started inside the Claude Code sandbox could not read OpenCode's folder.
 
 The tests use a made-up database built from OpenCode's source (v2.6.7), because its real one also holds credentials. Do this after the upgrade above. If the server runs in a sandbox, allow it to read `~/.local/share/opencode`; otherwise results carry `unreadable_files`.
 
