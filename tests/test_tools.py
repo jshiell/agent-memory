@@ -326,3 +326,14 @@ def test_title_prefers_a_current_prompt_over_one_that_vanished(projects, db):
     ingest(projects, db)
 
     assert sessions_list(db)[0]["title"] == "new question"
+
+
+def test_list_and_search_say_which_tool_a_session_came_from(projects, db):
+    write_lines(projects / "-work-a" / "s1.jsonl", row("user", "u1", "configure nginx"))
+    write_lines(projects / "-work-a" / "s2.jsonl", row("user", "u2", "configure apache"))
+    ingest(projects, db)
+    db.execute("update files set source = 'opencode' where session_id = 's2'")
+
+    expected = {"s1": "claude-code", "s2": "opencode"}
+    assert {s["session_id"]: s["source"] for s in sessions_list(db)} == expected
+    assert {h["session_id"]: h["source"] for h in sessions_search(db, "configure")} == expected

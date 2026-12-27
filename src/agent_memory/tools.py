@@ -152,7 +152,7 @@ def _window_start(rows, around: str | None, count: int) -> int:
 def _search(conn, match: str, project, limit, include_meta) -> list[dict]:
     rows = conn.execute(
         """
-        select f.project, f.session_id, e.uuid, e.role, e.timestamp,
+        select f.source, f.project, f.session_id, e.uuid, e.role, e.timestamp,
                snippet(events_fts, 0, '[', ']', '…', :tokens)
         from events_fts
         join events e on e.id = events_fts.rowid
@@ -167,9 +167,9 @@ def _search(conn, match: str, project, limit, include_meta) -> list[dict]:
          "include_meta": int(include_meta), "tokens": SNIPPET_TOKENS},
     ).fetchall()
     return [
-        {"project": project_name, "session_id": session_id, "event_uuid": uuid,
+        {"source": source, "project": project_name, "session_id": session_id, "event_uuid": uuid,
          "role": role, "timestamp": timestamp, "snippet": snippet}
-        for project_name, session_id, uuid, role, timestamp, snippet in rows
+        for source, project_name, session_id, uuid, role, timestamp, snippet in rows
     ]
 
 
@@ -178,7 +178,7 @@ def sessions_list(conn, project: str | None = None, limit: int = 20) -> list[dic
     _check_project(conn, project)
     rows = conn.execute(
         """
-        select f.project, f.session_id,
+        select max(f.source), f.project, f.session_id,
                count(e.id), min(e.timestamp), max(e.timestamp),
                coalesce(max(case when f.is_sidechain = 0 then f.custom_title end),
                         max(case when f.is_sidechain = 0 then f.title end)),
@@ -197,6 +197,7 @@ def sessions_list(conn, project: str | None = None, limit: int = 20) -> list[dic
     ).fetchall()
     return [
         {
+            "source": source,
             "project": project_name,
             "session_id": session_id,
             "event_count": count,
@@ -204,5 +205,5 @@ def sessions_list(conn, project: str | None = None, limit: int = 20) -> list[dic
             "last_timestamp": last,
             "title": title or (prompt or "")[:TITLE_PROMPT_CHARS],
         }
-        for project_name, session_id, count, first, last, title, prompt in rows
+        for source, project_name, session_id, count, first, last, title, prompt in rows
     ]
