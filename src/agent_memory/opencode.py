@@ -5,16 +5,26 @@ That database also holds credentials: name every column, and query only the sess
 import json
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_memory.ingest import IngestResult
-from agent_memory.parse import Event, storable
+from agent_memory.parse import Event, storable, tool_call_text, tool_input_json
 from agent_memory.store import add_file, insert_event, set_title
 
 SOURCE = "opencode"
-OFFSETS_PER_MESSAGE = 2 ** 20
-OFFSETS_PER_POSITION = 2  # a call and its output
+PLACES_PER_MESSAGE = 2 ** 20
+PLACES_PER_POSITION = 2  # a call and its output
+FINISHED = ("completed", "error")  # an unfinished call may be one to this server, not yet recognisable
+
+
+@dataclass(frozen=True)
+class Message:
+    id: str
+    type: str
+    created: int
+    cwd: str
 
 
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
@@ -42,9 +52,8 @@ def _ingest_session(source, conn, database, session_id, directory, title) -> Non
         data = json.loads(raw)
         if message_type == "assistant":
             data["content"] = parts.get(message_id, []) + data.get("content", [])
-        for position, event in _events_of(message_id, message_type, created, data, directory):
-            offset = seq * OFFSETS_PER_MESSAGE + position * OFFSETS_PER_POSITION
-            insert_event(conn, file_id, offset, event)
+        for place, event in _events_of(Message(message_id, message_type, created, directory), data):
+            insert_event(conn, file_id, seq * PLACES_PER_MESSAGE + place, event)
     conn.commit()
 
 
@@ -69,20 +78,56 @@ def _project_of(directory: str) -> str:
     return re.sub("[^A-Za-z0-9]", "-", directory)
 
 
-def _events_of(message_id, message_type, created, data, cwd):
-    """The events of one message, each with its position in the message."""
-    if message_type == "user" and data["text"]:
-        yield 0, _event(message_id, message_id, "user", created, cwd, data["text"])
-    if message_type == "assistant":
-        for position, part in enumerate(data["content"]):
-            if part["type"] == "text" and part["text"]:
-                yield position, _event(f"{message_id}:{position}", message_id, "assistant", created, cwd, part["text"])
+def _events_of(message: Message, data: dict) -> list[tuple[int, Event]]:
+    """The events of one message, each with its place: two places per position, for a call and its output."""
+    if message.type == "user":
+        events = [(0, _event(message, message.id, "user", data["text"]))]
+    elif message.type == "assistant":
+        events = [
+            (position * PLACES_PER_POSITION + place, event)
+            for position, part in enumerate(data["content"])
+            for place, event in enumerate(_events_of_part(message, f"{message.id}:{position}", part))
+        ]
+    else:
+        events = []
+    return [(place, event) for place, event in events if event.text]
 
 
-def _event(uuid, message_id, role, created, cwd, text) -> Event:
+def _events_of_part(message: Message, uuid: str, part: dict) -> list[Event]:
+    if part["type"] == "text":
+        return [_event(message, uuid, "assistant", part["text"])]
+    if part["type"] == "tool" and part["state"]["status"] in FINISHED:
+        return _tool_events(message, uuid, part)
+    return []
+
+
+def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
+    name, state, time = part["name"], part["state"], part["time"]
+    call = _event(
+        message, uuid, "assistant", tool_call_text(name, state["input"]), created=time["created"],
+        tool_name=name, tool_input=tool_input_json([(name, state["input"])]),
+    )
+    return [call, _result(message, uuid, _output_text(state), time)]
+
+
+def _output_text(state: dict) -> str:
+    """Only the text: files can be inline base64."""
+    return "\n".join(item["text"] for item in state.get("content", []) if item["type"] == "text")
+
+
+def _result(message: Message, call_uuid: str, text: str, time: dict) -> Event:
+    return _event(
+        message, f"{call_uuid}:result", "user", text, created=time.get("completed", time["created"]),
+        result_ids=(call_uuid,),
+    )
+
+
+def _event(message: Message, uuid: str, role: str, text: str, created: int | None = None, **fields) -> Event:
     return Event(
-        uuid=uuid, parent_uuid=None, message_id=message_id, role=role, timestamp=_timestamp(created),
-        cwd=cwd, git_branch=None, is_sidechain=False, is_meta=False, tool_name=None, text=storable(text),
+        uuid=uuid, parent_uuid=None, message_id=message.id, role=role,
+        timestamp=_timestamp(message.created if created is None else created), cwd=message.cwd,
+        git_branch=None, is_sidechain=False, is_meta=False, text=storable(text),
+        **{"tool_name": None, **fields},
     )
 
 

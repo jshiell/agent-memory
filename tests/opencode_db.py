@@ -78,3 +78,12 @@ def text(value):
 
 def reasoning(value):
     return {"type": "reasoning", "text": value}
+
+
+def tool(name, tool_input, *content, status="completed", **state):
+    """A tool call made 100 ms after START and finished 250 ms after it."""
+    return {
+        "type": "tool", "id": "call_1", "name": name,
+        "state": {"status": status, "input": tool_input, "content": list(content), **state},
+        "time": {"created": START + 100, "completed": START + 250},
+    }

@@ -1,8 +1,10 @@
+import json
+
 import pytest
 
 from agent_memory.opencode import ingest_opencode
 from agent_memory.tools import sessions_list, sessions_read
-from opencode_db import FakeOpenCode, reasoning, text
+from opencode_db import FakeOpenCode, reasoning, text, tool
 
 
 @pytest.fixture
@@ -53,3 +55,27 @@ def test_a_database_from_before_the_part_table_is_indexed(opencode, db):
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["inline"]
+
+
+def test_a_finished_tool_call_is_stored_as_a_call_and_its_result(opencode, db):
+    opencode.session()
+    image = {"type": "file", "uri": "data:image/png;base64,aGVsbG8=", "mime": "image/png"}
+    opencode.assistant(
+        "msg_1",
+        text("Let me look"),
+        tool("read", {"path": "/etc/nginx.conf"}, text("server {"), image, text("}")),
+        tool("read", {"path": "/still/going"}, status="running"),
+        tool("read", {"path": "/just/starting"}, status="streaming"),
+    )
+
+    ingest_opencode(opencode.path, db)
+
+    call, result = db.execute(
+        "select uuid, role, timestamp, tool_name, is_tool_result, text, tool_input from events"
+        " where uuid like 'msg_1:%' and uuid != 'msg_1:0' order by offset"
+    ).fetchall()
+    assert call[:-1] == (
+        "msg_1:1", "assistant", "2026-12-23T04:26:40.100Z", "read", 0, "read\npath: /etc/nginx.conf",
+    )
+    assert json.loads(call[-1]) == [{"name": "read", "input": {"path": "/etc/nginx.conf"}}]
+    assert result == ("msg_1:1:result", "user", "2026-12-23T04:26:40.250Z", None, 1, "server {\n}", None)
