@@ -14,12 +14,23 @@ from agent_memory.parse import Event, storable, tool_call_text, tool_input_json
 from agent_memory.store import add_file, insert_event, set_title
 
 SOURCE = "opencode"
+FIRST_STATE = 2  # added to OpenCode's sequence, which starts at -1, so 0 still means never read
 PLACES_PER_MESSAGE = 2 ** 20
 PLACES_PER_POSITION = 2  # a call and its output
 META_TYPES = ("skill", "system", "synthetic")  # text given to the model that the user did not write
 FINISHED = ("completed", "error")  # an unfinished call may be one to this server, not yet recognisable
 
 OWN_TOOL_PREFIXES = ("agent-memory_", "agent-memory.")
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    path: str  # its row in `files`
+    project: str
+    cwd: str
+    title: str | None
+    state: int  # grows with every change to the session's content
 
 
 @dataclass(frozen=True)
@@ -31,32 +42,57 @@ class Message:
 
 
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
-    """Ingest OpenCode sessions."""
+    """Ingest the OpenCode sessions that changed since they were last read."""
     database = Path(database).resolve()
     source = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=30)
     try:
-        for session in source.execute("select id, directory, title from session_v2").fetchall():
-            _ingest_session(source, conn, database, *session)
+        for session_id, in source.execute("select id from session_v2").fetchall():
+            session = _read_session(source, database, session_id)
+            if _stored_state(conn, session) != session.state:
+                _ingest_session(source, conn, session)
     finally:
         source.close()
     return IngestResult(partial=False)
 
 
-def _ingest_session(source, conn, database, session_id, directory, title) -> None:
+def _read_session(source, database: Path, session_id: str) -> Session:
+    directory, title, last_change = source.execute(
+        """
+        select directory, title, max(
+            coalesce((select seq from event_sequence where aggregate_id = session_v2.id), -1),
+            coalesce((select max(seq) from session_message where session_id = session_v2.id), -1)
+        ) from session_v2 where id = ?
+        """,
+        (session_id,),
+    ).fetchone()
+    return Session(
+        id=session_id, path=f"{database}#{session_id}", project=_project_of(directory), cwd=directory,
+        title=storable(title) if title else None, state=last_change + FIRST_STATE,
+    )
+
+
+def _stored_state(conn, session: Session) -> int:
+    """What the session's state was when it was last ingested; 0 when it never was."""
+    stored = conn.execute("select ingested_to from files where path = ?", (session.path,)).fetchone()
+    return stored[0] if stored else 0
+
+
+def _ingest_session(source, conn, session: Session) -> None:
     conn.execute("begin immediate")
-    file_id = add_file(conn, f"{database}#{session_id}", _project_of(directory), session_id, source=SOURCE)
-    if title:
-        set_title(conn, file_id, storable(title))
-    parts = _parts_by_message(source, session_id)
+    file_id = add_file(conn, session.path, session.project, session.id, source=SOURCE)
+    if session.title:
+        set_title(conn, file_id, session.title)
+    parts = _parts_by_message(source, session.id)
     for message_id, message_type, seq, created, raw in source.execute(
         "select id, type, seq, time_created, data from session_message where session_id = ? order by seq",
-        (session_id,),
+        (session.id,),
     ):
         data = json.loads(raw)
         if message_type == "assistant":
             data["content"] = parts.get(message_id, []) + data.get("content", [])
-        for place, event in _events_of(Message(message_id, message_type, created, directory), data):
+        for place, event in _events_of(Message(message_id, message_type, created, session.cwd), data):
             insert_event(conn, file_id, seq * PLACES_PER_MESSAGE + place, event)
+    conn.execute("update files set ingested_to = ? where id = ?", (session.state, file_id))
     conn.commit()
 
 

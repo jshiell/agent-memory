@@ -58,6 +58,10 @@ class FakeOpenCode:
     def assistant(self, message_id, *content, session_id="ses_1"):
         self.message(message_id, "assistant", {"content": list(content)}, session_id)
 
+    def edit_silently(self, message_id, data):
+        """Change a message without advancing the sequence, which OpenCode never does."""
+        self.conn.execute("update session_message set data = ? where id = ?", (json.dumps(data), message_id))
+
     def part(self, message_id, ordinal, data, session_id="ses_1"):
         time = START + self.advance(session_id) * 1000
         self.conn.execute(

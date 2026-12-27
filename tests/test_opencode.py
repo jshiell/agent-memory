@@ -184,3 +184,17 @@ def test_other_scripts_are_indexed(opencode, db, state):
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["execute\ncode: look('agent-memory.x')", "found"]
+
+
+@pytest.mark.parametrize("sequence_row_exists", [True, False])
+def test_an_unchanged_session_is_not_read_again(opencode, db, sequence_row_exists):
+    opencode.session()
+    opencode.user("msg_1", "as first read")
+    if not sequence_row_exists:
+        opencode.conn.execute("delete from event_sequence")
+    ingest_opencode(opencode.path, db)
+
+    opencode.edit_silently("msg_1", {"text": "seen only by reading the message again"})
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["as first read"]
