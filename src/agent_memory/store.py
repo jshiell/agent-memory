@@ -4,10 +4,10 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent_memory.migrate import migrate_v1_to_v2
+from agent_memory.migrate import migrate
 from agent_memory.parse import Event, storable
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 create table files(
@@ -21,7 +21,8 @@ create table files(
     head_hash text not null default '',
     tail_hash text not null default '',
     title text,
-    custom_title text
+    custom_title text,
+    source text not null default 'claude-code'
 );
 create table events(
     id integer primary key,
@@ -93,8 +94,8 @@ def _prepare(conn, path: Path) -> None:
         )
     if version == 0:
         conn.executescript(f"begin; {SCHEMA} pragma user_version={SCHEMA_VERSION}; commit;")
-    elif version == 1:
-        migrate_v1_to_v2(conn, path)
+    elif version < SCHEMA_VERSION:
+        migrate(conn, path, SCHEMA_VERSION)
 
 
 @contextmanager

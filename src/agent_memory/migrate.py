@@ -1,4 +1,4 @@
-"""Upgrade a version 1 index in place. Most of its transcripts are gone, so it cannot be rebuilt."""
+"""Upgrade an older index in place. Most of its transcripts are gone, so it cannot be rebuilt."""
 
 import json
 import re
@@ -23,21 +23,27 @@ V2_TABLES = (
         unique(file_id, offset, raw)
     )""",
 )
+V3_SOURCE = "alter table files add column source text not null default 'claude-code'"
 
 
-def migrate_v1_to_v2(conn, path: Path) -> None:
-    """The caller closes the connection on failure, which rolls everything back."""
+def migrate(conn, path: Path, target_version: int) -> None:
+    """Upgrade to `target_version` in one transaction, with one backup of the version it started from.
+
+    The caller closes the connection on failure, which rolls everything back."""
     conn.execute("begin immediate")
-    if conn.execute("pragma user_version").fetchone()[0] != 1:
+    version = conn.execute("pragma user_version").fetchone()[0]
+    if version >= target_version:
         conn.rollback()
         return
-    for statement in V2_TABLES:
-        conn.execute(statement)
-    _convert_tool_calls(conn)
-    conn.execute("pragma user_version=2")
-    # Other connections still see version 1 until the commit. Backing up last means a migration
+    if version < 2:
+        for statement in V2_TABLES:
+            conn.execute(statement)
+        _convert_tool_calls(conn)
+    conn.execute(V3_SOURCE)
+    conn.execute(f"pragma user_version={target_version}")
+    # Other connections still see the old version until the commit. Backing up last means a migration
     # that keeps failing does not leave a new backup on every attempt.
-    back_up(path, version=1)
+    back_up(path, version=version)
     conn.commit()
 
 
