@@ -18,6 +18,15 @@ def default_projects_root() -> Path:
     return Path.home() / ".claude" / "projects"
 
 
+def default_opencode_db() -> Path | None:
+    """OpenCode's own rule for its database path; None when it keeps its data in memory."""
+    name = os.environ.get("OPENCODE_DB") or "opencode.db"
+    if name == ":memory:":
+        return None
+    data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(data_home, "opencode", name)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if args == ["ingest"]:

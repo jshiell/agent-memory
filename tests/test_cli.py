@@ -1,8 +1,11 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-from agent_memory.cli import main
+import pytest
+
+from agent_memory.cli import default_opencode_db, main
 from transcripts import row, write_lines
 
 
@@ -62,3 +65,20 @@ def test_ingest_command_reports_skipped_lines_and_unreadable_files(tmp_path, mon
     output = capsys.readouterr().out
     assert "Skipped lines kept for later: 1" in output
     assert "Files that could not be read: 1" in output
+
+
+@pytest.mark.parametrize("environment, expected", [
+    ({}, "/home/me/.local/share/opencode/opencode.db"),
+    ({"XDG_DATA_HOME": "/data"}, "/data/opencode/opencode.db"),
+    ({"XDG_DATA_HOME": ""}, "/home/me/.local/share/opencode/opencode.db"),
+    ({"OPENCODE_DB": "opencode-local.db"}, "/home/me/.local/share/opencode/opencode-local.db"),
+    ({"OPENCODE_DB": "/elsewhere/my.db", "XDG_DATA_HOME": "/data"}, "/elsewhere/my.db"),
+    ({"OPENCODE_DB": ""}, "/home/me/.local/share/opencode/opencode.db"),
+    ({"OPENCODE_DB": ":memory:"}, None),
+])
+def test_opencode_database_is_found_where_opencode_puts_it(monkeypatch, environment, expected):
+    monkeypatch.setenv("HOME", "/home/me")
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    assert default_opencode_db() == (expected and Path(expected))
