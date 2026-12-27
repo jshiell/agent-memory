@@ -279,3 +279,21 @@ def test_a_deleted_session_stays_in_the_index(opencode, db):
     ingest_opencode(opencode.path, db)
 
     assert [e["text"] for e in sessions_read(db, "ses_1")] == ["hello"]
+
+
+def test_an_event_that_comes_back_has_one_row_at_its_normal_offset(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "first")
+    opencode.user("msg_2", "comes back")
+    ingest_opencode(opencode.path, db)
+    before = db.execute("select uuid, offset, text from events order by offset").fetchall()
+    message = opencode.conn.execute("select * from session_message where id = 'msg_2'").fetchone()
+    opencode.remove("msg_2")
+    ingest_opencode(opencode.path, db)
+    assert stored_texts(db) == ["comes back", "first"]
+
+    opencode.conn.execute("insert into session_message values (?,?,?,?,?,?,?)", message)
+    opencode.advance()
+    ingest_opencode(opencode.path, db)
+
+    assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
