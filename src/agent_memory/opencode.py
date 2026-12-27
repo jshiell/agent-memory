@@ -48,9 +48,8 @@ def ingest_opencode(database, conn, budget_seconds: float | None = None) -> Inge
     source.text_factory = lambda raw: raw.decode(errors="replace")  # one bad byte must not fail the whole read
     try:
         for session_id, in source.execute("select id from session_v2").fetchall():
-            session = _read_session(source, database, session_id)
-            if _is_pending(conn, session):
-                _ingest_session(source, conn, session)
+            if _is_pending(conn, _read_session(source, database, session_id)):
+                _ingest_session(source, conn, database, session_id)
     finally:
         source.close()
     return IngestResult(partial=False)
@@ -79,15 +78,24 @@ def _is_pending(conn, session: Session) -> bool:
     return stored != (session.project, session.id, session.title, session.state)
 
 
-def _ingest_session(source, conn, session: Session) -> None:
+def _ingest_session(source, conn, database: Path, session_id: str) -> None:
+    """Take the index's lock before reading, so a slow server cannot store older content over newer."""
     conn.execute("begin immediate")
+    source.execute("begin")
+    session = _read_session(source, database, session_id)
+    if _is_pending(conn, session):
+        _store_session(conn, session, _events_in(source, session))
+    source.rollback()
+    conn.commit()
+
+
+def _store_session(conn, session: Session, events) -> None:
     file_id = add_file(conn, session.path, session.project, session.id, source=SOURCE)
-    store_differences(conn, file_id, _events_in(source, session))
+    store_differences(conn, file_id, events)
     conn.execute(
         "update files set project = ?, session_id = ?, title = ?, ingested_to = ? where id = ?",
         (session.project, session.id, session.title, session.state, file_id),
     )
-    conn.commit()
 
 
 def _events_in(source, session: Session) -> list[tuple[int, Event]]:

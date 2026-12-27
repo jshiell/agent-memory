@@ -1,8 +1,11 @@
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from agent_memory.opencode import ingest_opencode
+from agent_memory.store import open_db
 from agent_memory.tools import sessions_list, sessions_read, sessions_search
 from opencode_db import START, FakeOpenCode, reasoning, text, tool
 
@@ -297,3 +300,67 @@ def test_an_event_that_comes_back_has_one_row_at_its_normal_offset(opencode, db)
     ingest_opencode(opencode.path, db)
 
     assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
+
+
+def before_write_lock(conn, action):
+    """Run `action` once, at the moment `conn` is about to take the index's write lock."""
+    actions = [action]
+
+    def on_statement(sql):
+        if sql == "begin immediate" and actions:
+            actions.pop()()
+
+    conn.set_trace_callback(on_statement)
+
+
+def test_a_change_made_while_waiting_for_the_lock_is_not_read_twice(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "first")
+    before_write_lock(db, lambda: opencode.user("msg_2", "as first read"))
+    ingest_opencode(opencode.path, db)
+    opencode.edit_silently("msg_2", {"text": "seen only by reading the message again"})
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["first", "as first read"]
+
+
+def test_a_session_another_server_just_ingested_is_not_read_again(opencode, db, db_path):
+    opencode.session()
+    opencode.user("msg_1", "as first read")
+
+    def other_server():
+        ingest_opencode(opencode.path, open_db(db_path))
+        opencode.edit_silently("msg_1", {"text": "seen only by reading the message again"})
+
+    before_write_lock(db, other_server)
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["as first read"]
+
+
+def test_two_servers_can_ingest_a_changing_session(opencode, db_path):
+    opencode.session()
+    opencode.user("msg_0", "version 0")
+    open_db(db_path).close()
+    done = threading.Event()
+
+    def serve():
+        conn = open_db(db_path)
+        while not done.is_set():
+            ingest_opencode(opencode.path, conn)
+        ingest_opencode(opencode.path, conn)
+        conn.close()
+
+    with ThreadPoolExecutor() as pool:
+        servers = [pool.submit(serve) for _ in range(2)]
+        try:
+            for number in range(1, 40):
+                opencode.edit("msg_0", {"text": f"version {number}"})
+                opencode.assistant(f"msg_{number}", text(f"answer {number}"))
+        finally:
+            done.set()
+        for server in servers:
+            server.result(timeout=30)
+
+    assert stored_texts(open_db(db_path)) == ["version 39", *(f"answer {number}" for number in range(1, 40))]
