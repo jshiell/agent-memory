@@ -82,6 +82,8 @@ def _events_of(message: Message, data: dict) -> list[tuple[int, Event]]:
     """The events of one message, each with its place: two places per position, for a call and its output."""
     if message.type == "user":
         events = [(0, _event(message, message.id, "user", data["text"]))]
+    elif message.type == "shell" and data["status"] != "running":
+        events = list(enumerate(_shell_events(message, data)))
     elif message.type == "assistant":
         events = [
             (position * PLACES_PER_POSITION + place, event)
@@ -108,6 +110,12 @@ def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
         tool_name=name, tool_input=tool_input_json([(name, state["input"])]),
     )
     return [call, _result(message, uuid, _output_text(state), time)]
+
+
+def _shell_events(message: Message, data: dict) -> list[Event]:
+    """A command the user ran, so it is the user's text; `output` is absent when nothing was captured."""
+    command = _event(message, message.id, "user", data["command"], created=data["time"]["created"])
+    return [command, _result(message, message.id, data.get("output", {}).get("output", ""), data["time"])]
 
 
 def _output_text(state: dict) -> str:

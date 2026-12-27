@@ -4,7 +4,7 @@ import pytest
 
 from agent_memory.opencode import ingest_opencode
 from agent_memory.tools import sessions_list, sessions_read
-from opencode_db import FakeOpenCode, reasoning, text, tool
+from opencode_db import START, FakeOpenCode, reasoning, text, tool
 
 
 @pytest.fixture
@@ -94,3 +94,23 @@ def test_a_failed_tool_call_keeps_its_output_and_the_error_message(opencode, db)
 
     results = [text for text, in db.execute("select text from events where is_tool_result order by offset")]
     assert results == ["half the file\npermission denied", "permission denied"]
+
+
+def test_a_finished_shell_command_is_stored_with_its_output(opencode, db):
+    opencode.session()
+    times = {"created": START + 100, "completed": START + 250}
+    opencode.message("msg_1", "shell", {
+        "command": "pwd", "status": "exited", "output": {"output": "/work/a\n"}, "time": times,
+    })
+    opencode.message("msg_2", "shell", {"command": "sleep 1", "status": "killed", "time": times})
+    opencode.message("msg_3", "shell", {"command": "make", "status": "running", "time": {"created": START}})
+
+    ingest_opencode(opencode.path, db)
+
+    assert db.execute(
+        "select uuid, role, timestamp, is_meta, is_tool_result, text from events order by offset"
+    ).fetchall() == [
+        ("msg_1", "user", "2026-12-23T04:26:40.100Z", 0, 0, "pwd"),
+        ("msg_1:result", "user", "2026-12-23T04:26:40.250Z", 0, 1, "/work/a\n"),
+        ("msg_2", "user", "2026-12-23T04:26:40.100Z", 0, 0, "sleep 1"),
+    ]
