@@ -148,3 +148,14 @@ def test_messages_without_conversation_text_store_nothing(opencode, db, message_
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == []
+
+
+def test_calls_to_this_server_are_not_indexed(opencode, db):
+    opencode.session()
+    opencode.assistant(
+        "msg_1", text("before"), tool("agent-memory_sessions_search", {"query": "nginx"}, text("old hit")), text("after"),
+    )
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["before", "after"]

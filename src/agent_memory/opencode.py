@@ -19,6 +19,8 @@ PLACES_PER_POSITION = 2  # a call and its output
 META_TYPES = ("skill", "system", "synthetic")  # text given to the model that the user did not write
 FINISHED = ("completed", "error")  # an unfinished call may be one to this server, not yet recognisable
 
+OWN_TOOL_PREFIX = "agent-memory_"
+
 
 @dataclass(frozen=True)
 class Message:
@@ -103,9 +105,14 @@ def _events_of(message: Message, data: dict) -> list[tuple[int, Event]]:
 def _events_of_part(message: Message, uuid: str, part: dict) -> list[Event]:
     if part["type"] == "text":
         return [_event(message, uuid, "assistant", part["text"])]
-    if part["type"] == "tool" and part["state"]["status"] in FINISHED:
+    if part["type"] == "tool" and part["state"]["status"] in FINISHED and not _is_own_call(part):
         return _tool_events(message, uuid, part)
     return []
+
+
+def _is_own_call(part: dict) -> bool:
+    """Skip this server's own tool calls, so searching never re-indexes its own hits."""
+    return part["name"].startswith(OWN_TOOL_PREFIX)
 
 
 def _tool_events(message: Message, uuid: str, part: dict) -> list[Event]:
