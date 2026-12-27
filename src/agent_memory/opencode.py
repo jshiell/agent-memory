@@ -5,6 +5,7 @@ That database also holds credentials: name every column, and query only the sess
 import json
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -112,7 +113,9 @@ def _reading():
 
 
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
-    """Ingest the OpenCode sessions that changed since they were last read."""
+    """Ingest the OpenCode sessions that changed since they were last read, newest first.
+    The budget is checked between sessions, so every call makes progress and repeated calls converge."""
+    deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
     path = Path(database).resolve()
     try:
         path.stat()
@@ -123,19 +126,25 @@ def ingest_opencode(database, conn, budget_seconds: float | None = None) -> Inge
     try:
         source = Source(path)
         try:
-            _ingest_changed_sessions(source, conn)
+            return IngestResult(partial=not _ingest_changed_sessions(source, conn, deadline))
         finally:
             source.close()
     except SourceUnreadable:
         conn.rollback()
         return IngestResult(partial=False, unreadable_files=1)
-    return IngestResult(partial=False)
 
 
-def _ingest_changed_sessions(source: Source, conn) -> None:
-    for session_id in _session_ids(source):
-        if _is_pending(conn, _read_session(source, conn, session_id)):
-            _ingest_session(source, conn, session_id)
+def _ingest_changed_sessions(source: Source, conn, deadline: float | None) -> bool:
+    """True when it got through them all, False when time ran out first."""
+    pending = [
+        session_id for session_id in _session_ids(source) if _is_pending(conn, _read_session(source, conn, session_id))
+    ]
+    for done, session_id in enumerate(pending, start=1):
+        _ingest_session(source, conn, session_id)
+        out_of_time = deadline is not None and time.monotonic() >= deadline
+        if out_of_time and done < len(pending):
+            return False
+    return True
 
 
 def _session_ids(source: Source) -> list[str]:

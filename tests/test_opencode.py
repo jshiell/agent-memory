@@ -547,3 +547,14 @@ def test_the_most_recently_used_session_is_read_first(opencode, db):
 
     read = [session_id for session_id, in db.execute("select session_id from files order by id")]
     assert read == ["ses_2", "ses_1", "ses_3"]
+
+
+def test_each_call_makes_progress_when_the_time_budget_has_run_out(opencode, db):
+    for number in range(3):
+        opencode.session(f"ses_{number}")
+        opencode.user(f"msg_{number}", "hello", session_id=f"ses_{number}")
+
+    results = [ingest_opencode(opencode.path, db, budget_seconds=0).partial for _ in range(4)]
+
+    assert results == [True, True, False, False]
+    assert stored_texts(db) == ["hello"] * 3
