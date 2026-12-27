@@ -139,9 +139,10 @@ def insert_event(conn, file_id, offset, event: Event) -> None:
     )
 
 
-def store_differences(conn, file_id, events: list[tuple[int, Event]]) -> None:
+def store_differences(conn, file_id, events: list[tuple[int, Event]], unread: list[range]) -> None:
     """Store a transcript read whole, given with offsets, leaving events that are already stored as they are.
-    Events no longer in it get negative offsets, once, as in `set_events_aside`."""
+    Events no longer in it get negative offsets, once, as in `set_events_aside`,
+    unless they are at offsets that could not be read this time."""
     stored = {
         uuid: columns for uuid, *columns in conn.execute(
             "select uuid, offset, role, timestamp, is_meta, tool_name, text, tool_input from events where file_id = ?",
@@ -154,7 +155,10 @@ def store_differences(conn, file_id, events: list[tuple[int, Event]]) -> None:
             conn.execute("delete from events where file_id = ? and uuid = ?", (file_id, event.uuid))
             insert_event(conn, file_id, offset, event)
     current = {event.uuid for _, event in events}
-    vanished = [uuid for uuid, (offset, *_) in stored.items() if offset >= 0 and uuid not in current]
+    vanished = [
+        uuid for uuid, (offset, *_) in stored.items()
+        if offset >= 0 and uuid not in current and not any(offset in offsets for offsets in unread)
+    ]
     conn.executemany(
         "update events set offset = offset - ? where file_id = ? and uuid = ?",
         [(VANISHED_SHIFT, file_id, uuid) for uuid in vanished],

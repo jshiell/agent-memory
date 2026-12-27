@@ -5,13 +5,14 @@ That database also holds credentials: name every column, and query only the sess
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agent_memory.ingest import IngestResult
+from agent_memory.ingest import BAD_LINE_ERRORS, IngestResult
 from agent_memory.parse import Event, storable, tool_call_text, tool_input_json
-from agent_memory.store import add_file, store_differences
+from agent_memory.store import add_file, keep_skipped_line, store_differences
 
 SOURCE = "opencode"
 FIRST_STATE = 2  # added to OpenCode's sequence, which starts at -1, so 0 still means never read
@@ -41,6 +42,31 @@ class Message:
     type: str
     created: int
     session: Session
+
+
+@dataclass(frozen=True)
+class SkippedRow:
+    offsets: range  # where its events would have been
+    error: str
+    raw: bytes
+
+
+class Transcript:
+    """A session's events with their offsets, and the rows that could not be read."""
+
+    def __init__(self):
+        self.events: list[tuple[int, Event]] = []
+        self.skipped: list[SkippedRow] = []
+
+    def add(self, offsets: range, events: list[Event]) -> None:
+        self.events += [(offset, event) for offset, event in zip(offsets, events) if event.text]
+
+    @contextmanager
+    def skipping_malformed(self, offsets: range, raw: str):
+        try:
+            yield
+        except BAD_LINE_ERRORS as error:
+            self.skipped.append(SkippedRow(offsets, f"{type(error).__name__}: {error}", raw.encode()))
 
 
 def ingest_opencode(database, conn, budget_seconds: float | None = None) -> IngestResult:
@@ -109,37 +135,51 @@ def _ingest_session(source, conn, database: Path, session_id: str) -> None:
     source.execute("begin")
     session = _read_session(source, conn, database, session_id)
     if _is_pending(conn, session):
-        _store_session(conn, session, _events_in(source, session))
+        _store_session(conn, session, _read_transcript(source, session))
     source.rollback()
     conn.commit()
 
 
-def _store_session(conn, session: Session, events) -> None:
+def _store_session(conn, session: Session, transcript: Transcript) -> None:
     file_id = add_file(conn, session.path, session.project, session.top_id, session.is_sidechain, SOURCE)
-    store_differences(conn, file_id, events)
+    store_differences(conn, file_id, transcript.events, unread=[row.offsets for row in transcript.skipped])
+    for row in transcript.skipped:
+        keep_skipped_line(conn, file_id, row.offsets.start, row.error, row.raw)
     conn.execute(
         "update files set project = ?, session_id = ?, title = ?, ingested_to = ? where id = ?",
         (session.project, session.top_id, session.title, session.state, file_id),
     )
 
 
-def _events_in(source, session: Session) -> list[tuple[int, Event]]:
-    """The session's events with their offsets. A later message never shifts an earlier one's offsets."""
+def _read_transcript(source, session: Session) -> Transcript:
+    """The session's events. A later message never shifts an earlier one's offsets."""
     parts = _parts_by_message(source, session.id)
-    events = []
+    transcript = Transcript()
     for message_id, message_type, seq, created, raw in source.execute(
         "select id, type, seq, time_created, data from session_message where session_id = ? order by seq",
         (session.id,),
     ):
-        data = json.loads(raw)
-        if message_type == "assistant":
-            data["content"] = parts.get(message_id, []) + data.get("content", [])
         message = Message(message_id, message_type, created, session)
-        events += [(seq * PLACES_PER_MESSAGE + place, event) for place, event in _events_of(message, data)]
-    return events
+        offsets = range(seq * PLACES_PER_MESSAGE, (seq + 1) * PLACES_PER_MESSAGE)
+        with transcript.skipping_malformed(offsets, raw):
+            data = json.loads(raw)
+            if message_type == "assistant":
+                inline = [json.dumps(part) for part in data.get("content", [])]
+                _add_content(transcript, message, offsets, parts.get(message_id, []) + inline)
+            else:
+                transcript.add(offsets, _events_of(message, data))
+    return transcript
 
 
-def _parts_by_message(source, session_id) -> dict[str, list[dict]]:
+def _add_content(transcript: Transcript, message: Message, offsets: range, parts: list[str]) -> None:
+    for position, raw in enumerate(parts):
+        start = position * PLACES_PER_POSITION
+        places = offsets[start:start + PLACES_PER_POSITION]
+        with transcript.skipping_malformed(places, raw):
+            transcript.add(places, _events_of_part(message, f"{message.id}:{position}", json.loads(raw)))
+
+
+def _parts_by_message(source, session_id) -> dict[str, list[str]]:
     """Assistant content stored outside its message; databases from before that change have no such table."""
     if not _has_table(source, "session_part"):
         return {}
@@ -147,7 +187,7 @@ def _parts_by_message(source, session_id) -> dict[str, list[dict]]:
     for message_id, raw in source.execute(
         "select message_id, data from session_part where session_id = ? order by message_id, ordinal", (session_id,)
     ):
-        parts.setdefault(message_id, []).append(json.loads(raw))
+        parts.setdefault(message_id, []).append(raw)
     return parts
 
 
@@ -160,25 +200,16 @@ def _project_of(directory: str) -> str:
     return re.sub("[^A-Za-z0-9]", "-", directory)
 
 
-def _events_of(message: Message, data: dict) -> list[tuple[int, Event]]:
-    """The events of one message, each with its place: two places per position, for a call and its output."""
+def _events_of(message: Message, data: dict) -> list[Event]:
     if message.type == "user":
-        events = [(0, _event(message, message.id, "user", data["text"]))]
-    elif message.type in META_TYPES:
-        events = [(0, _event(message, message.id, "user", data["text"], is_meta=True))]
-    elif message.type == "compaction" and data["status"] == "completed":
-        events = [(0, _event(message, message.id, "user", data["summary"], is_meta=True))]
-    elif message.type == "shell" and data["status"] != "running":
-        events = list(enumerate(_shell_events(message, data)))
-    elif message.type == "assistant":
-        events = [
-            (position * PLACES_PER_POSITION + place, event)
-            for position, part in enumerate(data["content"])
-            for place, event in enumerate(_events_of_part(message, f"{message.id}:{position}", part))
-        ]
-    else:
-        events = []
-    return [(place, event) for place, event in events if event.text]
+        return [_event(message, message.id, "user", data["text"])]
+    if message.type in META_TYPES:
+        return [_event(message, message.id, "user", data["text"], is_meta=True)]
+    if message.type == "compaction" and data["status"] == "completed":
+        return [_event(message, message.id, "user", data["summary"], is_meta=True)]
+    if message.type == "shell" and data["status"] != "running":
+        return _shell_events(message, data)
+    return []
 
 
 def _events_of_part(message: Message, uuid: str, part: dict) -> list[Event]:

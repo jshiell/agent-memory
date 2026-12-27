@@ -431,3 +431,44 @@ def test_a_session_deleted_while_waiting_for_the_lock_is_passed_over(opencode, d
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["still here"]
+
+
+def test_malformed_messages_and_parts_are_kept_aside_once_and_the_rest_is_indexed(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "before")
+    opencode.message("msg_2", "user", {"no text": True})
+    opencode.message("msg_3", "assistant", ["not", "an", "object"])
+    opencode.message("msg_4", "shell", {"command": "ls", "status": "exited", "time": {"created": 10 ** 30}})
+    opencode.assistant("msg_5", {"type": "text", "text": 5}, "not an object", text("inline survives"))
+    opencode.part("msg_5", 0, {"type": "tool", "id": "call_1", "name": "read"})
+    opencode.part("msg_5", 1, text("part survives"))
+    ingest_opencode(opencode.path, db)
+
+    opencode.user("msg_6", "after")
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["before", "part survives", "inline survives", "after"]
+    assert [json.loads(raw) for raw, in db.execute("select raw from skipped_lines order by offset")] == [
+        {"no text": True},
+        ["not", "an", "object"],
+        {"command": "ls", "status": "exited", "time": {"created": 10 ** 30}},
+        {"type": "tool", "id": "call_1", "name": "read"},
+        {"type": "text", "text": 5},
+        "not an object",
+    ]
+
+
+def test_an_event_keeps_its_good_copy_when_its_row_becomes_malformed(opencode, db):
+    opencode.session()
+    opencode.user("msg_1", "good question")
+    opencode.assistant("msg_2", text("good answer"), tool("read", {"path": "/a"}, text("good output")))
+    ingest_opencode(opencode.path, db)
+    before = db.execute("select uuid, offset, text from events order by offset").fetchall()
+
+    opencode.edit("msg_1", {"text": None})
+    opencode.edit("msg_2", {"content": [text(None), {"type": "tool"}]})
+    ingest_opencode(opencode.path, db)
+    opencode.edit("msg_2", "broken altogether")
+    ingest_opencode(opencode.path, db)
+
+    assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
