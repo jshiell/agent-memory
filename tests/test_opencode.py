@@ -1,4 +1,5 @@
 import json
+import shutil
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -203,6 +204,92 @@ def test_an_unchanged_session_is_not_read_again(opencode, db, sequence_row_exist
     ingest_opencode(opencode.path, db)
 
     assert stored_texts(db) == ["as first read"]
+
+
+def test_a_change_is_noticed_without_a_sequence_row(opencode, db):
+    opencode.session()
+    opencode.conn.execute("delete from event_sequence")
+    opencode.message("msg_1", "user", {"text": "first"}, seq=1)
+    ingest_opencode(opencode.path, db)
+    opencode.message("msg_2", "user", {"text": "second"}, seq=2)
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["first", "second"]
+
+
+def test_a_database_reached_by_two_paths_is_indexed_once(opencode, db, tmp_path):
+    opencode.session()
+    opencode.user("msg_1", "hello")
+    link = tmp_path / "link"
+    link.symlink_to(opencode.path.parent)
+
+    ingest_opencode(opencode.path, db)
+    ingest_opencode(link / "opencode.db", db)
+
+    assert stored_texts(db) == ["hello"]
+
+
+def test_opencodes_files_are_not_written_to(opencode, db, tmp_path):
+    """The last connection to close tidies the log into the database, unless it may only read."""
+    opencode.session()
+    opencode.user("msg_1", "still in the log")
+    copy = tmp_path / "copy" / "opencode.db"
+    shutil.copytree(opencode.path.parent, copy.parent)
+    log = copy.with_name("opencode.db-wal")
+    before = copy.read_bytes(), log.read_bytes()
+
+    ingest_opencode(copy, db)
+
+    assert stored_texts(db) == ["still in the log"]
+    assert (copy.read_bytes(), log.read_bytes()) == before
+
+
+def watch_source(monkeypatch, prepare):
+    """Call `prepare` with the connection the next ingest opens to OpenCode's database."""
+    connect = sqlite3.connect
+
+    def connect_and_prepare(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        prepare(conn)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", connect_and_prepare)
+
+
+def test_only_the_session_tables_are_read(opencode, db, monkeypatch):
+    opencode.session()
+    opencode.session("ses_2", parent="ses_1")
+    opencode.assistant("msg_1", text("hello"))
+    tables_read = set()
+
+    def note_table(action, table, *_):
+        if action == sqlite3.SQLITE_READ:
+            tables_read.add(table)
+        return sqlite3.SQLITE_OK
+
+    watch_source(monkeypatch, lambda conn: conn.set_authorizer(note_table))
+    ingest_opencode(opencode.path, db)
+
+    assert tables_read == {"sqlite_master", "session_v2", "session_message", "session_part", "event_sequence"}
+
+
+def test_a_message_added_while_its_session_is_being_read_waits_for_the_next_time(opencode, db, monkeypatch):
+    opencode.session()
+    opencode.user("msg_1", "first")
+    added = []
+
+    def add_message(statement):
+        if statement.startswith("select id, type, seq") and not added:
+            added.append(True)
+            opencode.user("msg_2", "second")
+
+    watch_source(monkeypatch, lambda conn: conn.set_trace_callback(add_message))
+    ingest_opencode(opencode.path, db)
+    assert (added, stored_texts(db)) == ([True], ["first"])
+
+    ingest_opencode(opencode.path, db)
+    assert stored_texts(db) == ["first", "second"]
 
 
 def test_only_what_changed_in_a_session_is_stored_again(opencode, db):

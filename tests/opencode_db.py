@@ -54,9 +54,10 @@ class FakeOpenCode:
         )
         self.conn.execute("insert into event_sequence values (?, 0, null)", (session_id,))
 
-    def message(self, message_id, message_type, data, session_id="ses_1"):
-        """Add a message one second after the previous one."""
-        with self.change(session_id) as seq:
+    def message(self, message_id, message_type, data, session_id="ses_1", seq=None):
+        """Add a message one second after the previous one. Give `seq` when the session has no sequence row."""
+        with self.change(session_id) as next_seq:
+            seq = next_seq if seq is None else seq
             time = START + seq * 1000
             self.conn.execute(
                 "insert into session_message values (?,?,?,?,?,?,?)",
