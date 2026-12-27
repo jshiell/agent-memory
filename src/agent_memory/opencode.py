@@ -11,7 +11,7 @@ from pathlib import Path
 
 from agent_memory.ingest import IngestResult
 from agent_memory.parse import Event, storable, tool_call_text, tool_input_json
-from agent_memory.store import add_file, set_title, store_differences
+from agent_memory.store import add_file, store_differences
 
 SOURCE = "opencode"
 FIRST_STATE = 2  # added to OpenCode's sequence, which starts at -1, so 0 still means never read
@@ -45,10 +45,11 @@ def ingest_opencode(database, conn, budget_seconds: float | None = None) -> Inge
     """Ingest the OpenCode sessions that changed since they were last read."""
     database = Path(database).resolve()
     source = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=30)
+    source.text_factory = lambda raw: raw.decode(errors="replace")  # one bad byte must not fail the whole read
     try:
         for session_id, in source.execute("select id from session_v2").fetchall():
             session = _read_session(source, database, session_id)
-            if _stored_state(conn, session) != session.state:
+            if _is_pending(conn, session):
                 _ingest_session(source, conn, session)
     finally:
         source.close()
@@ -67,23 +68,25 @@ def _read_session(source, database: Path, session_id: str) -> Session:
     ).fetchone()
     return Session(
         id=session_id, path=f"{database}#{session_id}", project=_project_of(directory), cwd=directory,
-        title=storable(title) if title else None, state=last_change + FIRST_STATE,
+        title=title or None, state=last_change + FIRST_STATE,
     )
 
 
-def _stored_state(conn, session: Session) -> int:
-    """What the session's state was when it was last ingested; 0 when it never was."""
-    stored = conn.execute("select ingested_to from files where path = ?", (session.path,)).fetchone()
-    return stored[0] if stored else 0
+def _is_pending(conn, session: Session) -> bool:
+    stored = conn.execute(
+        "select project, session_id, title, ingested_to from files where path = ?", (session.path,)
+    ).fetchone()
+    return stored != (session.project, session.id, session.title, session.state)
 
 
 def _ingest_session(source, conn, session: Session) -> None:
     conn.execute("begin immediate")
     file_id = add_file(conn, session.path, session.project, session.id, source=SOURCE)
-    if session.title:
-        set_title(conn, file_id, session.title)
     store_differences(conn, file_id, _events_in(source, session))
-    conn.execute("update files set ingested_to = ? where id = ?", (session.state, file_id))
+    conn.execute(
+        "update files set project = ?, session_id = ?, title = ?, ingested_to = ? where id = ?",
+        (session.project, session.id, session.title, session.state, file_id),
+    )
     conn.commit()
 
 

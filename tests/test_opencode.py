@@ -217,3 +217,29 @@ def test_only_what_changed_in_a_session_is_stored_again(opencode, db):
     assert [hit["event_uuid"] for hit in sessions_search(db, "better")] == ["msg_2"]
     now = dict(db.execute("select uuid, id from events"))
     assert (now["msg_1"], now["msg_3:0"]) == (row_ids["msg_1"], row_ids["msg_3:0"])
+
+
+def test_a_renamed_and_moved_session_is_updated_without_rewriting_its_events(opencode, db):
+    opencode.session(directory="/work/old", title="Old title")
+    opencode.user("msg_1", "hello")
+    ingest_opencode(opencode.path, db)
+    row_ids = db.execute("select id from events").fetchall()
+
+    opencode.conn.execute("update session_v2 set directory = '/work/new', title = 'New title'")
+    ingest_opencode(opencode.path, db)
+
+    assert [(s["project"], s["title"]) for s in sessions_list(db)] == [("-work-new", "New title")]
+    assert db.execute("select id from events").fetchall() == row_ids
+
+
+def test_a_title_that_is_not_valid_utf8_is_stored_and_does_not_cause_a_new_read_every_time(opencode, db):
+    opencode.session()
+    opencode.conn.execute("update session_v2 set title = cast(x'6f6b20ff' as text)")
+    opencode.user("msg_1", "as first read")
+    ingest_opencode(opencode.path, db)
+    opencode.edit_silently("msg_1", {"text": "changed"})
+
+    ingest_opencode(opencode.path, db)
+
+    assert stored_texts(db) == ["as first read"]
+    assert sessions_list(db)[0]["title"] == "ok \ufffd"
