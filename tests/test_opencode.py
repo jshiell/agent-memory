@@ -295,8 +295,8 @@ def test_an_event_that_comes_back_has_one_row_at_its_normal_offset(opencode, db)
     ingest_opencode(opencode.path, db)
     assert stored_texts(db) == ["comes back", "first"]
 
-    opencode.conn.execute("insert into session_message values (?,?,?,?,?,?,?)", message)
-    opencode.advance()
+    with opencode.change("ses_1"):
+        opencode.conn.execute("insert into session_message values (?,?,?,?,?,?,?)", message)
     ingest_opencode(opencode.path, db)
 
     assert db.execute("select uuid, offset, text from events order by offset").fetchall() == before
