@@ -109,10 +109,10 @@ def _setup_lock(path: Path):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def add_file(conn, path, project, session_id, is_sidechain=False) -> int:
+def add_file(conn, path, project, session_id, is_sidechain=False, source="claude-code") -> int:
     conn.execute(
-        "insert or ignore into files(path, project, session_id, is_sidechain) values (?,?,?,?)",
-        (str(path), project, session_id, int(is_sidechain)),
+        "insert or ignore into files(path, project, session_id, is_sidechain, source) values (?,?,?,?,?)",
+        (str(path), project, session_id, int(is_sidechain), source),
     )
     return conn.execute("select id from files where path = ?", (str(path),)).fetchone()[0]
 
